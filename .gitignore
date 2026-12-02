@@ -1,0 +1,16 @@
+# Lista blanca: en esta carpeta conviven el código y una instalación en uso de Servix
+# (programas, proyectos, bases de datos, certificados con su clave privada, configuración con contraseñas).
+# Solo se suben el código, la documentación y el script de compilación.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/build-release.ps1
+!/docs/
+!/src/
+
+# Compilados de .NET
+/src/bin/
+/src/obj/
+*.user
+.vs/

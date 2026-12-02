@@ -1,0 +1,158 @@
+namespace Servix;
+
+internal static class Program
+{
+    /// <summary>Recién instalado con "Descargar lo básico": Quick add instala Apache, PHP, MySQL, Mailpit y Composer.</summary>
+    public static bool FirstRun { get; private set; }
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        // Instalador: el mismo Servix.exe renombrado como Servix-Setup-x.y.z.exe.
+        // (Antes de Config.Load, para no crear archivos de configuración en la carpeta de descargas.)
+        // Instalación silenciosa: Servix-Setup.exe --install "C:\Servix" [--desktop] [--startmenu] [--autostart] [--vcredist] [--essentials]
+        if (Installer.IsSetupExe && args.Length >= 2 && args[0] == "--install")
+        {
+            L.Apply("auto");
+            var o = new Installer.Options(args[1], args.Contains("--desktop"), args.Contains("--startmenu"),
+                args.Contains("--autostart"), args.Contains("--vcredist"), args.Contains("--essentials"));
+            try { Installer.InstallAsync(o, _ => { }).GetAwaiter().GetResult(); return 0; }
+            catch { return 1; }
+        }
+
+        if (Installer.IsSetupExe && args.Length == 0)
+        {
+            L.Apply("auto");
+            ApplicationConfiguration.Initialize();
+            Application.Run(new SetupForm());
+            return 0;
+        }
+
+        // Modo auxiliar: se relanza con permisos de administrador solo para escribir el archivo hosts.
+        if (args.Length == 2 && args[0] == "--hosts")
+        {
+            try
+            {
+                HostsFile.WriteBlock(File.ReadAllLines(args[1]));
+                return 0;
+            }
+            catch
+            {
+                return 1;
+            }
+        }
+
+        // Modo diagnóstico: genera la configuración y la valida sin iniciar servicios.
+        if (args.Length == 1 && args[0] == "--check")
+            return Check.Run();
+
+        // Importación sin interfaz: Servix.exe --import-laragon [carpeta]  (registro en logs\import.txt)
+        if (args.Length >= 1 && args[0] == "--import-laragon")
+        {
+            var src = args.Length > 1 ? args[1] : LaragonImporter.DefaultSource;
+            var cfg = Config.Load();
+            Directory.CreateDirectory(Paths.Logs);
+            var logFile = Path.Combine(Paths.Logs, "import.txt");
+            File.WriteAllText(logFile, "");
+            return LaragonImporter.Run(src, cfg, m => File.AppendAllText(logFile, m + Environment.NewLine)) ? 0 : 1;
+        }
+
+        // Herramienta de compilación: genera el .ico del ejecutable a partir del logotipo.
+        if (args.Length == 2 && args[0] == "--make-icon")
+        {
+            using var f = File.Create(args[1]);
+            Theme.WriteIco(f);
+            return 0;
+        }
+
+        L.Apply(Config.Load().Language);
+
+        if (args.Length >= 1 && args[0] == "--uninstall")
+        {
+            // Silenciosa: --uninstall --quiet [--delete-data] [--keep-hosts]
+            if (args.Contains("--quiet"))
+            {
+                Installer.Uninstall(args.Contains("--delete-data"), clearHosts: !args.Contains("--keep-hosts"));
+                return 0;
+            }
+            ApplicationConfiguration.Initialize();
+            return RunUninstall();
+        }
+
+        // Comandos de terminal: servix reload | start | stop | restart | status | help
+        if (Cli.IsCommand(args)) return Cli.Run(args);
+
+        // Modo de prueba: ventana de compartir en estado "Conectando..." (sin abrir ningún túnel).
+        if (args.Length == 1 && args[0] == "--share-dialog")
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new ShareForm("sitio.test"));
+            return 0;
+        }
+
+        // Modo de prueba: administrador de certificados.
+        if (args.Length == 1 && args[0] == "--certs")
+        {
+            ApplicationConfiguration.Initialize();
+            var cfg = Config.Load();
+            Application.Run(new CertManagerForm(_ => { }, () => Task.CompletedTask, () => VirtualHosts.Scan(cfg).Select(s => s.Host)));
+            return 0;
+        }
+
+        // Modo de prueba: abre solo la ventana de Quick add.
+        if (args.Length == 1 && args[0] == "--quickadd")
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new QuickAddForm(Config.Load(), _ => { }));
+            return 0;
+        }
+
+        // Modo de prueba: abre solo la ventana de preferencias (no guarda nada).
+        if (args.Length == 1 && args[0] == "--prefs")
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new PreferencesForm(Config.Load()));
+            return 0;
+        }
+
+        using var mutex = new Mutex(true, "Servix-SingleInstance", out bool isNew);
+        if (!isNew && args.Contains("--restart"))
+        {
+            // Reinicio tras cambiar el idioma: espera a que la instancia anterior termine de cerrarse.
+            try { isNew = mutex.WaitOne(TimeSpan.FromSeconds(15)); }
+            catch (AbandonedMutexException) { isNew = true; }
+        }
+        if (!isNew)
+        {
+            MessageBox.Show(L.T("Servix ya está abierto (revisa el icono junto al reloj)."), L.T("Servix"),
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
+
+        ApplicationConfiguration.Initialize();
+        FirstRun = args.Contains("--first-run");
+        Application.Run(new MainForm(startHidden: args.Contains("--minimized")));
+        return 0;
+    }
+
+    private static int RunUninstall()
+    {
+        if (MessageBox.Show(L.T("¿Desinstalar Servix? Se apagarán sus servicios y se quitarán los accesos directos, el inicio automático y sus entradas del PATH."),
+                L.T("Desinstalar Servix"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return 1;
+        bool deleteData = MessageBox.Show(
+            L.T($"¿Borrar también tus proyectos (www), bases de datos (data) y copias (backups)?\n\nSi eliges No, se conservan en {Paths.Root}."),
+            L.T("Desinstalar Servix"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+
+        // Cierra la ventana de Servix si está abierta (este mismo ejecutable con otra instancia).
+        foreach (var p in System.Diagnostics.Process.GetProcessesByName("Servix"))
+            if (p.Id != Environment.ProcessId)
+                try { p.Kill(); p.WaitForExit(5000); } catch { /* sin acceso */ }
+
+        Installer.Uninstall(deleteData);
+        MessageBox.Show(deleteData ? L.T("Servix se desinstaló.")
+                : L.T($"Servix se desinstaló. Tus proyectos y bases de datos siguen en {Paths.Root}."),
+            L.T("Desinstalar Servix"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return 0;
+    }
+}
