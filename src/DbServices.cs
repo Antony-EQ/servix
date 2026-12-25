@@ -5,6 +5,7 @@ namespace Servix;
 public class MariaDbService(Config cfg) : Service(cfg)
 {
     public override string Name => "MariaDB";
+    protected override string[] Processes => ["mariadbd", "mysqld"];
     public override bool Enabled => Cfg.MariaDbEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "mariadb", Cfg.MariaDbVersion, d => Server(d) != null);
     public override string Version => Dir == null ? L.T("(no encontrado)") : Versions.Number(Path.GetFileName(Dir));
@@ -84,6 +85,7 @@ public class MariaDbService(Config cfg) : Service(cfg)
 public class PostgresService(Config cfg) : Service(cfg)
 {
     public override string Name => "PostgreSQL";
+    protected override string[] Processes => ["postgres"];
     public override bool Enabled => Cfg.PostgresEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "postgresql", Cfg.PostgresVersion,
         d => File.Exists(Path.Combine(d, "bin", "postgres.exe")));
@@ -141,6 +143,7 @@ public class PostgresService(Config cfg) : Service(cfg)
 public class MongoService(Config cfg) : Service(cfg)
 {
     public override string Name => "MongoDB";
+    protected override string[] Processes => ["mongod"];
     public override bool Enabled => Cfg.MongoEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "mongodb", Cfg.MongoVersion,
         d => File.Exists(Path.Combine(d, "bin", "mongod.exe")));

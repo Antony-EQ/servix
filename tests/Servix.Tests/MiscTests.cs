@@ -228,3 +228,23 @@ public class BackupTests
         finally { File.Delete(zip); }
     }
 }
+
+public class NetTests
+{
+    [Fact]
+    public void Sabe_que_programa_escucha_en_un_puerto()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            Assert.Contains(Environment.ProcessId, Net.ListenerPids(port)!);
+            var me = System.Diagnostics.Process.GetCurrentProcess().ProcessName;
+            Assert.True(Net.IsListeningBy(port, [me]));
+            // Otro programa en el puerto: no cuenta como "encendido".
+            Assert.False(Net.IsListeningBy(port, ["httpd"]));
+        }
+        finally { listener.Stop(); }
+    }
+}

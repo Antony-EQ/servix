@@ -9,6 +9,55 @@ public static class Net
     public static bool IsListening(int port) =>
         IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port);
 
+    [System.Runtime.InteropServices.DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sort, int family, int tableClass, uint reserved);
+
+    /// <summary>
+    /// Procesos que escuchan en un puerto TCP (IPv4 e IPv6), al instante y sin netstat.
+    /// Devuelve null si Windows no lo puede decir (entonces solo se sabe que el puerto está ocupado).
+    /// </summary>
+    public static List<int>? ListenerPids(int port)
+    {
+        const int TcpTableOwnerPidListener = 3, AfInet = 2, AfInet6 = 23;
+        var pids = new List<int>();
+        foreach (var (family, rowSize, portOffset, pidOffset) in new[] { (AfInet, 24, 8, 20), (AfInet6, 56, 36, 52) })
+        {
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, TcpTableOwnerPidListener, 0);
+            if (size <= 0) return null;
+            var buffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
+            try
+            {
+                if (GetExtendedTcpTable(buffer, ref size, false, family, TcpTableOwnerPidListener, 0) != 0) return null;
+                int count = System.Runtime.InteropServices.Marshal.ReadInt32(buffer);
+                for (int i = 0; i < count; i++)
+                {
+                    var row = buffer + 4 + i * rowSize;
+                    // El puerto está en orden de red (big-endian) en los 2 primeros bytes del campo.
+                    int p = (System.Runtime.InteropServices.Marshal.ReadByte(row + portOffset) << 8) | System.Runtime.InteropServices.Marshal.ReadByte(row + portOffset + 1);
+                    if (p == port) pids.Add(System.Runtime.InteropServices.Marshal.ReadInt32(row + pidOffset));
+                }
+            }
+            finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(buffer); }
+        }
+        return pids;
+    }
+
+    /// <summary>¿Escucha en el puerto alguno de estos programas? (Si Windows no dice quién, basta con que esté ocupado.)</summary>
+    public static bool IsListeningBy(int port, string[] processNames)
+    {
+        var pids = ListenerPids(port);
+        if (pids == null) return IsListening(port);
+        foreach (var pid in pids.Distinct())
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                if (processNames.Contains(p.ProcessName, StringComparer.OrdinalIgnoreCase)) return true;
+            }
+            catch { /* el proceso ya terminó */ }
+        return false;
+    }
+
     public static async Task<bool> WaitAsync(int port, bool listening, int timeoutMs)
     {
         var sw = Stopwatch.StartNew();

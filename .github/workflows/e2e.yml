@@ -54,6 +54,21 @@ jobs:
 
       - name: Crear un sitio y encender los servicios
         run: |
+          # Si otro programa ocupa el puerto 80 (en las máquinas de GitHub suele estar ocupado), Servix debe decirlo
+          # en vez de dar Apache por encendido; luego se usa el 8081.
+          $owner = Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($owner) {
+            "Puerto 80 ocupado por: $((Get-Process -Id $owner.OwningProcess).ProcessName)"
+            $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList 'start', 'apache' -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\busy.txt"
+            $null = $p.Handle; $p.WaitForExit(120000) | Out-Null
+            $msg = Get-Content "$env:RUNNER_TEMP\busy.txt" -Raw
+            $msg
+            if ($p.ExitCode -eq 0 -or $msg -notmatch '80') { throw 'Servix no avisó de que el puerto 80 está ocupado' }
+          }
+          $cfg = Get-Content C:\Servix\servix.json -Raw | ConvertFrom-Json
+          $cfg | Add-Member -NotePropertyName ApachePort -NotePropertyValue 8081 -Force
+          $cfg | ConvertTo-Json -Depth 10 | Set-Content C:\Servix\servix.json -Encoding utf8
+
           New-Item -ItemType Directory C:\Servix\www\demo | Out-Null
           Set-Content C:\Servix\www\demo\index.php @'
           <?php
@@ -70,9 +85,9 @@ jobs:
 
       - name: Comprobar los sitios
         run: |
-          $local = (Invoke-WebRequest http://localhost/ -UseBasicParsing).StatusCode
+          $local = (Invoke-WebRequest http://localhost:8081/ -UseBasicParsing).StatusCode
           "localhost: $local"
-          $demo = (Invoke-WebRequest http://demo.test/ -UseBasicParsing).Content
+          $demo = (Invoke-WebRequest http://demo.test:8081/ -UseBasicParsing).Content
           "demo.test: $demo"
           if ($demo -notmatch '^servix-ok php=\d') { throw 'demo.test no respondió como se esperaba' }
           $mail = (Invoke-WebRequest http://localhost:8025/ -UseBasicParsing).StatusCode

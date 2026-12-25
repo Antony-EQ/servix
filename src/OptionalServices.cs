@@ -6,6 +6,7 @@ public class NginxService(Config cfg) : Service(cfg)
     private const int PhpWorkers = 4;
 
     public override string Name => L.T("Nginx");
+    protected override string[] Processes => ["nginx"];
     public override bool Enabled => Cfg.NginxEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "nginx", null, d => File.Exists(Path.Combine(d, "nginx.exe")));
     public string? PhpDir => Versions.Resolve(Cfg.BinRoot, "php", Cfg.PhpVersion,
@@ -174,6 +175,7 @@ public class NginxService(Config cfg) : Service(cfg)
 public class RedisService(Config cfg) : Service(cfg)
 {
     public override string Name => L.T("Redis");
+    protected override string[] Processes => ["redis-server"];
     public override bool Enabled => Cfg.RedisEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "redis", null, d => File.Exists(Path.Combine(d, "redis-server.exe")));
     public override string Version => Dir == null ? L.T("(no encontrado)") : Versions.Number(Path.GetFileName(Dir));
@@ -211,6 +213,7 @@ public class RedisService(Config cfg) : Service(cfg)
 public class MemcachedService(Config cfg) : Service(cfg)
 {
     public override string Name => L.T("Memcached");
+    protected override string[] Processes => ["memcached"];
     public override bool Enabled => Cfg.MemcachedEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "memcached", null, d => File.Exists(Path.Combine(d, "memcached.exe")));
     public override string Version => Dir == null ? L.T("(no encontrado)") : Versions.Number(Path.GetFileName(Dir));

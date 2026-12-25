@@ -7,7 +7,12 @@ public abstract class Service(Config cfg)
     public abstract string Version { get; }
     public abstract int Port { get; }
     public virtual string PortText => Port.ToString();
-    public bool IsRunning => Net.IsListening(Port);
+    /// <summary>
+    /// Programas propios del servicio (sin .exe). Está encendido si el puerto lo tiene uno de ellos: si otro programa
+    /// ocupa el puerto (IIS, XAMPP, Skype...), no se da por encendido y al iniciarlo se avisa de quién lo usa.
+    /// </summary>
+    protected abstract string[] Processes { get; }
+    public bool IsRunning => Net.IsListeningBy(Port, Processes);
     /// <summary>Si está deshabilitado en Preferencias, no se muestra ni se inicia.</summary>
     public abstract bool Enabled { get; }
 
@@ -55,6 +60,7 @@ public static class ServiceGroup
 public class ApacheService(Config cfg) : Service(cfg)
 {
     public override string Name => L.T("Apache");
+    protected override string[] Processes => ["httpd"];
     public override bool Enabled => Cfg.ApacheEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "apache", Cfg.ApacheVersion,
         d => File.Exists(Path.Combine(d, "bin", "httpd.exe")));
@@ -297,6 +303,7 @@ public class ApacheService(Config cfg) : Service(cfg)
 public class MySqlService(Config cfg) : Service(cfg)
 {
     public override string Name => L.T("MySQL");
+    protected override string[] Processes => ["mysqld"];
     public override bool Enabled => Cfg.MySqlEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "mysql", Cfg.MySqlVersion,
         d => File.Exists(Path.Combine(d, "bin", "mysqld.exe")));
@@ -401,6 +408,7 @@ public class MySqlService(Config cfg) : Service(cfg)
 public class MailpitService(Config cfg) : Service(cfg)
 {
     public override string Name => L.T("Mailpit");
+    protected override string[] Processes => ["mailpit"];
     public override bool Enabled => Cfg.MailpitEnabled;
     public string? Dir => Versions.Resolve(Cfg.BinRoot, "mailpit", null,
         d => File.Exists(Path.Combine(d, "mailpit.exe")));
