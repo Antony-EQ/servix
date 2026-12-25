@@ -23,9 +23,11 @@ public sealed class ShareForm : Form
     /// <summary>El usuario pulsó "Dejar de compartir".</summary>
     public bool StopRequested { get; private set; }
 
-    public ShareForm(string host)
+    /// <param name="lan">Para abrir el sitio en el móvil (red local) en vez de compartirlo en internet.</param>
+    public ShareForm(string host, bool lan = false)
     {
-        Text = L.T($"Compartir {host}");
+        Text = lan ? L.T($"Abrir {host} en el móvil") : L.T($"Compartir {host}");
+        if (lan) _stop.SetContent(L.T("Dejar de abrir en el móvil"), Theme.GClose);
         Font = Theme.Body;
         BackColor = Theme.Card;
         ForeColor = Theme.Text;
@@ -99,17 +101,17 @@ public sealed class ShareForm : Form
         ClientSize = new Size(W + Pad * 2, y);
     }
 
-    public void ShowUrl(string url)
+    public void ShowUrl(string url, string? status = null)
     {
         _link = url;
-        _url.Text = url.Replace("https://", "");
+        _url.Text = url.Replace("https://", "").Replace("http://", "").TrimEnd('/');
         _url.ForeColor = Theme.Primary;
         using (var gen = new QRCodeGenerator())
         using (var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.M))
         using (var ms = new MemoryStream(new PngByteQRCode(data).GetGraphic(10)))
             _qr.Image = Image.FromStream(ms);
-        _status.Text = L.T("Enlace copiado. Escanea el código con tu celular o envíalo a quien quieras.") + "\n" +
-                       L.T("Funciona mientras Servix y el servidor web estén encendidos.");
+        _status.Text = status ?? (L.T("Enlace copiado. Escanea el código con tu celular o envíalo a quien quieras.") + "\n" +
+                       L.T("Funciona mientras Servix y el servidor web estén encendidos."));
         _copy.Enabled = _open.Enabled = true;
         try { Clipboard.SetText(url); } catch { /* portapapeles ocupado */ }
         Layout2();

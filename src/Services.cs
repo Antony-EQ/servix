@@ -288,6 +288,7 @@ public class ApacheService(Config cfg) : Service(cfg)
             IncludeOptional "{{Paths.Fwd(Paths.ApacheCustom)}}/*.conf"
 
             {{Share.ApacheConf(ShareHandler)}}
+            {{Lan.ApacheConf(Cfg, sites, ShareHandler)}}
             """);
     }
 }

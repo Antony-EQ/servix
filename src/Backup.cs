@@ -4,59 +4,141 @@ using System.IO.Compression;
 namespace Servix;
 
 /// <summary>
-/// Copias de seguridad de MySQL: un .zip por copia en backups\mysql, con un .sql por base de datos.
-/// Se hacen solas cada N horas mientras MySQL está encendido y se guardan las últimas M.
+/// Copias de seguridad de bases de datos (MySQL, MariaDB y PostgreSQL): un .zip por copia en backups\&lt;motor&gt;,
+/// con un .sql por base de datos. Se hacen solas cada N horas mientras el servicio está encendido y se guardan las últimas M.
 /// </summary>
-public static class MySqlBackup
+public sealed class DbBackup
 {
-    private static readonly string[] SystemDbs = ["information_schema", "performance_schema", "mysql", "sys"];
-    private static int _running;
+    private static readonly string[] MySqlSystemDbs = ["information_schema", "performance_schema", "mysql", "sys"];
+    private static readonly HashSet<string> Running = [];
 
-    public static string Dir => Path.Combine(Paths.Root, "backups", "mysql");
+    /// <summary>Nombre visible ("MySQL", "MariaDB", "PostgreSQL").</summary>
+    public string Title { get; }
+    public string Dir { get; }
+    public Service Service { get; }
+    private readonly Func<List<string>> _databases;
+    private readonly Func<string, string, (int Code, string Output)> _dump;
+    private readonly Func<string, (int Code, string Output)> _import;
 
-    public static FileInfo[] List() =>
+    private DbBackup(string title, string folder, Service service, Func<List<string>> databases,
+        Func<string, string, (int, string)> dump, Func<string, (int, string)> import)
+    {
+        Title = title;
+        Dir = Path.Combine(Paths.Root, "backups", folder);
+        Service = service;
+        _databases = databases;
+        _dump = dump;
+        _import = import;
+    }
+
+    // ───────────── Motores ─────────────
+
+    private static string MySqlAuth(string password, int port) =>
+        $"-u root{(string.IsNullOrEmpty(password) ? "" : $" --password=\"{password}\"")} -h 127.0.0.1 -P {port}";
+
+    /// <summary>
+    /// Ejecuta un cliente y devuelve solo su salida normal: los avisos van aparte (MySQL avisa de la contraseña
+    /// en la línea de comandos y MariaDB 11+ del inicio de sesión sin contraseña) y no deben leerse como datos.
+    /// </summary>
+    private static (int Code, string Output, string Errors) Query(string exe, string args, IDictionary<string, string>? env = null)
+    {
+        var psi = new ProcessStartInfo(exe, args)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        if (env != null) foreach (var kv in env) psi.Environment[kv.Key] = kv.Value;
+        using var p = Process.Start(psi)!;
+        var err = p.StandardError.ReadToEndAsync();
+        var output = p.StandardOutput.ReadToEnd();
+        if (!p.WaitForExit(60_000)) { try { p.Kill(true); } catch { } return (-1, "", L.T("Tiempo de espera agotado")); }
+        return (p.ExitCode, output, err.Result);
+    }
+
+    private static List<string> MySqlDatabases(string client, string auth)
+    {
+        var (code, output, errors) = Query(client, $"{auth} -N -B -e \"SHOW DATABASES\"");
+        if (code != 0) throw new InvalidOperationException((errors + output).Trim());
+        return Lines(output).Where(d => !MySqlSystemDbs.Contains(d, StringComparer.OrdinalIgnoreCase) && !d.StartsWith("mysql:", StringComparison.Ordinal)).ToList();
+    }
+
+    private static (int, string) MySqlDump(string dump, string auth, string db, string file) =>
+        Proc.Run(dump, $"{auth} --single-transaction --routines --events --triggers --default-character-set=utf8mb4 " +
+                       $"--databases \"{db}\" --result-file=\"{file}\"", timeoutMs: 30 * 60 * 1000);
+
+    public static DbBackup MySql(Config c, MySqlService m)
+    {
+        string Bin(string exe) => Path.Combine(m.Dir ?? "", "bin", exe);
+        string Auth() => MySqlAuth(c.MySqlRootPassword, m.Port);
+        return new DbBackup("MySQL", "mysql", m,
+            () => MySqlDatabases(Bin("mysql.exe"), Auth()),
+            (db, file) => MySqlDump(Bin("mysqldump.exe"), Auth(), db, file),
+            sql => Import(Bin("mysql.exe"), $"{Auth()} --default-character-set=utf8mb4", sql));
+    }
+
+    public static DbBackup MariaDb(Config c, MariaDbService m)
+    {
+        // MariaDB 11 renombró las herramientas (mariadb.exe, mariadb-dump.exe); las antiguas tienen los nombres de MySQL.
+        string Bin(string mariadb, string mysql) =>
+            File.Exists(Path.Combine(m.Dir ?? "", "bin", mariadb)) ? Path.Combine(m.Dir!, "bin", mariadb) : Path.Combine(m.Dir ?? "", "bin", mysql);
+        string Auth() => MySqlAuth("", m.Port);
+        return new DbBackup("MariaDB", "mariadb", m,
+            () => MySqlDatabases(Bin("mariadb.exe", "mysql.exe"), Auth()),
+            (db, file) => MySqlDump(Bin("mariadb-dump.exe", "mysqldump.exe"), Auth(), db, file),
+            sql => Import(Bin("mariadb.exe", "mysql.exe"), $"{Auth()} --default-character-set=utf8mb4", sql));
+    }
+
+    public static DbBackup Postgres(Config c, PostgresService p)
+    {
+        string Bin(string exe) => Path.Combine(p.Dir ?? "", "bin", exe);
+        string Auth() => $"-h 127.0.0.1 -p {p.Port} -U postgres";
+        var env = new Dictionary<string, string> { ["PGCLIENTENCODING"] = "UTF8" };
+        return new DbBackup("PostgreSQL", "postgresql", p,
+            () =>
+            {
+                var (code, output, errors) = Query(Bin("psql.exe"),
+                    $"{Auth()} -d postgres -At -c \"SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY 1\"", env);
+                if (code != 0) throw new InvalidOperationException((errors + output).Trim());
+                return Lines(output).ToList();
+            },
+            // --create --clean: el .sql borra y vuelve a crear la base de datos al restaurarlo.
+            (db, file) => Proc.Run(Bin("pg_dump.exe"), $"{Auth()} --create --clean --if-exists --encoding=UTF8 -f \"{file}\" \"{db}\"",
+                30 * 60 * 1000, env),
+            sql => Import(Bin("psql.exe"), $"{Auth()} -d postgres -q -v ON_ERROR_STOP=1", sql, env));
+    }
+
+    private static IEnumerable<string> Lines(string s) =>
+        s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    // ───────────── Copias ─────────────
+
+    public FileInfo[] List() =>
         Directory.Exists(Dir)
             ? new DirectoryInfo(Dir).GetFiles("*.zip").OrderByDescending(f => f.LastWriteTime).ToArray()
             : [];
 
-    public static bool IsDue(Config c) =>
+    public bool IsDue(Config c) =>
         c.MySqlBackupEnabled && (List().FirstOrDefault() is not FileInfo last
             || DateTime.Now - last.LastWriteTime >= TimeSpan.FromHours(Math.Max(1, c.MySqlBackupHours)));
 
-    private static string Auth(Config c, MySqlService m) =>
-        $"-u root{(string.IsNullOrEmpty(c.MySqlRootPassword) ? "" : $" --password=\"{c.MySqlRootPassword}\"")} -h 127.0.0.1 -P {m.Port}";
-
-    public static List<string> Databases(Config c, MySqlService m)
-    {
-        var (code, output) = Proc.Run(Path.Combine(m.Dir!, "bin", "mysql.exe"), $"{Auth(c, m)} -N -B -e \"SHOW DATABASES\"");
-        if (code != 0) throw new InvalidOperationException(output.Trim());
-        return output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(d => !SystemDbs.Contains(d, StringComparer.OrdinalIgnoreCase) && !d.StartsWith("mysql:", StringComparison.Ordinal))
-            .ToList();
-    }
-
     /// <summary>Hace una copia ahora. Devuelve la ruta del .zip o null si no se hizo.</summary>
-    public static async Task<string?> RunAsync(Config c, MySqlService m, Action<string> log)
+    public async Task<string?> RunAsync(Config c, Action<string> log)
     {
-        if (m.Dir == null || !m.IsRunning) { log(L.T("Copia de MySQL: MySQL no está en ejecución.")); return null; }
-        if (Interlocked.Exchange(ref _running, 1) == 1) return null; // ya hay una copia en curso
+        if (!Service.IsRunning) { log(L.T($"Copia de {Title}: {Title} no está en ejecución.")); return null; }
+        lock (Running) if (!Running.Add(Title)) return null; // ya hay una copia en curso
         var work = Path.Combine(Paths.Tmp, "backup-" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
             return await Task.Run(() =>
             {
-                var dbs = Databases(c, m);
-                if (dbs.Count == 0) { log(L.T("Copia de MySQL: no hay bases de datos que copiar.")); return null; }
+                var dbs = _databases();
+                if (dbs.Count == 0) { log(L.T($"Copia de {Title}: no hay bases de datos que copiar.")); return null; }
                 Directory.CreateDirectory(work);
-                var dump = Path.Combine(m.Dir, "bin", "mysqldump.exe");
                 var failed = new List<string>();
                 foreach (var db in dbs)
                 {
-                    var file = Path.Combine(work, db + ".sql");
-                    var (code, output) = Proc.Run(dump,
-                        $"{Auth(c, m)} --single-transaction --routines --events --triggers --default-character-set=utf8mb4 " +
-                        $"--databases \"{db}\" --result-file=\"{file}\"", timeoutMs: 30 * 60 * 1000);
-                    if (code != 0) { failed.Add(db); log(L.T($"Copia de MySQL: error en '{db}': {output.Trim()}")); }
+                    var (code, output) = _dump(db, Path.Combine(work, db + ".sql"));
+                    if (code != 0) { failed.Add(db); log(L.T($"Copia de {Title}: error en '{db}': {output.Trim()}")); }
                 }
 
                 Directory.CreateDirectory(Dir);
@@ -65,24 +147,24 @@ public static class MySqlBackup
                 ZipFile.CreateFromDirectory(work, zip, CompressionLevel.Optimal, includeBaseDirectory: false);
                 Prune(c.MySqlBackupKeep);
                 var size = new FileInfo(zip).Length / 1048576.0;
-                log(L.T($"Copia de MySQL guardada: {Path.GetFileName(zip)} ({dbs.Count - failed.Count} bases de datos, {size:0.0} MB)."));
+                log(L.T($"Copia de {Title} guardada: {Path.GetFileName(zip)} ({dbs.Count - failed.Count} bases de datos, {size:0.0} MB)."));
                 return zip;
             });
         }
         catch (Exception ex)
         {
-            log(L.T($"Copia de MySQL: no se pudo completar: {ex.Message}"));
+            log(L.T($"Copia de {Title}: no se pudo completar: {ex.Message}"));
             return null;
         }
         finally
         {
             try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { /* temporal */ }
-            Interlocked.Exchange(ref _running, 0);
+            lock (Running) Running.Remove(Title);
         }
     }
 
     /// <summary>Borra las copias más antiguas y deja solo las últimas "keep".</summary>
-    public static void Prune(int keep)
+    public void Prune(int keep)
     {
         foreach (var old in List().Skip(Math.Max(1, keep)))
             try { old.Delete(); } catch { /* en uso: se intentará la próxima vez */ }
@@ -96,10 +178,10 @@ public static class MySqlBackup
             .Select(e => Path.GetFileNameWithoutExtension(e.Name)).ToArray();
     }
 
-    /// <summary>Restaura todas las bases de datos de una copia (reemplaza sus tablas).</summary>
-    public static async Task<bool> RestoreAsync(Config c, MySqlService m, string zip, Action<string> log)
+    /// <summary>Restaura todas las bases de datos de una copia (reemplaza su contenido).</summary>
+    public async Task<bool> RestoreAsync(string zip, Action<string> log)
     {
-        if (m.Dir == null || !m.IsRunning) { log(L.T("Copia de MySQL: MySQL no está en ejecución.")); return false; }
+        if (!Service.IsRunning) { log(L.T($"Copia de {Title}: {Title} no está en ejecución.")); return false; }
         var work = Path.Combine(Paths.Tmp, "restore-" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
@@ -111,7 +193,7 @@ public static class MySqlBackup
                 {
                     var db = Path.GetFileNameWithoutExtension(sql);
                     log(L.T($"Restaurando '{db}'..."));
-                    var (code, output) = Import(Path.Combine(m.Dir, "bin", "mysql.exe"), Auth(c, m), sql);
+                    var (code, output) = _import(sql);
                     if (code != 0) { ok = false; log(L.T($"No se pudo restaurar '{db}': {output.Trim()}")); }
                 }
                 log(ok ? L.T($"Copia {Path.GetFileName(zip)} restaurada.") : L.T("La restauración terminó con errores (revisa arriba)."));
@@ -124,14 +206,15 @@ public static class MySqlBackup
         }
     }
 
-    /// <summary>Ejecuta un .sql pasándolo por la entrada estándar de mysql.exe (admite rutas con espacios).</summary>
-    private static (int Code, string Output) Import(string mysql, string auth, string sqlFile)
+    /// <summary>Ejecuta un .sql pasándolo por la entrada estándar del cliente (admite rutas con espacios).</summary>
+    private static (int Code, string Output) Import(string client, string args, string sqlFile, IDictionary<string, string>? env = null)
     {
-        var psi = new ProcessStartInfo(mysql, $"{auth} --default-character-set=utf8mb4")
+        var psi = new ProcessStartInfo(client, args)
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true,
         };
+        if (env != null) foreach (var kv in env) psi.Environment[kv.Key] = kv.Value;
         using var p = Process.Start(psi)!;
         var err = p.StandardError.ReadToEndAsync();
         var outp = p.StandardOutput.ReadToEndAsync();

@@ -33,7 +33,7 @@ public static class Updater
 
     public static Version Current => Parse(L.Version) ?? new Version(0, 0);
 
-    private static Version? Parse(string? s)
+    internal static Version? Parse(string? s)
     {
         var m = Regex.Match(s ?? "", @"(\d+)\.(\d+)(?:\.(\d+))?");
         if (!m.Success) return null;

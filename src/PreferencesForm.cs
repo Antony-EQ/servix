@@ -306,7 +306,7 @@ public class PreferencesForm : Form
             Row(L.T("Versión"), null, _selMySql),
             Row(L.T("Puerto"), L.T("Normalmente 3306."), _numMySql),
             Row(L.T("Contraseña de root"), L.T("Solo se usa para apagar MySQL de forma limpia."), _txtPw),
-            Row(L.T("Copias automáticas"), L.T("Guarda tus bases de datos en backups\\mysql mientras MySQL está encendido."), _swBackup),
+            Row(L.T("Copias automáticas"), L.T("Guarda las bases de datos de MySQL, MariaDB y PostgreSQL en la carpeta backups mientras están encendidas."), _swBackup),
             Row(L.T("Cada cuántas horas"), L.T("Normalmente 8."), _numBackupHours),
             Row(L.T("Copias que se guardan"), L.T("Las más antiguas se borran solas."), _numBackupKeep)));
         page.Controls.Add(Card(L.T("Mailpit"),

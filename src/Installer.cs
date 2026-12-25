@@ -85,6 +85,8 @@ public static class Installer
             k.SetValue("DisplayIcon", exe);
             k.SetValue("InstallLocation", o.Folder);
             k.SetValue("UninstallString", $"\"{exe}\" --uninstall");
+            // Sin preguntas y conservando proyectos y bases de datos (lo usa winget uninstall).
+            k.SetValue("QuietUninstallString", $"\"{exe}\" --uninstall --quiet");
             k.SetValue("EstimatedSize", (int)(new FileInfo(exe).Length / 1024), RegistryValueKind.DWord);
             k.SetValue("NoModify", 1, RegistryValueKind.DWord);
             k.SetValue("NoRepair", 1, RegistryValueKind.DWord);

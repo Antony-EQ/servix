@@ -155,7 +155,7 @@ public sealed class LogViewerForm : Form
             {
                 if (!seen.Add(Path.GetFullPath(f))) continue;
                 var name = Path.GetFileNameWithoutExtension(f);
-                _sources.Add((name.StartsWith("proc-") ? L.T("Proceso · ") + name[5..] : name, f));
+                _sources.Add((name.StartsWith("proc-") ? L.T("Proceso · ") + name[5..] : name.StartsWith("task-") ? L.T("Tarea · ") + name[5..] : name, f));
             }
         foreach (var s in _sources) _list.Items.Add(s.Title);
     }

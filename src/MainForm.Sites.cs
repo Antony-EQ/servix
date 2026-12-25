@@ -64,9 +64,88 @@ public partial class MainForm
         else
         {
             AddPhpItems(m, site, folder, idle);
+            if (File.Exists(Path.Combine(folder, "artisan")))
+            {
+                var task = Scheduler.LaravelTask(_cfg, folder);
+                m.Add(Act(L.T("Programador de Laravel (cada minuto)"), () => ToggleLaravelScheduler(site, folder), check: task is { Enabled: true }));
+            }
             m.Add(Act(L.T("Redirigir a un puerto (Node, Vite...)..."), () => AskProxyPort(site), idle));
         }
         AddShareItems(m, site, idle);
+    }
+
+    /// <summary>Abre el sitio en la red local y muestra el QR para el móvil.</summary>
+    private async Task OpenOnPhone(Site site)
+    {
+        var ip = Lan.LocalIp();
+        if (ip == null) { Log(L.T("No se encontró ninguna red local (Wi-Fi o cable): conecta la PC a la misma red que el móvil.")); return; }
+        bool isNew = Lan.Port(_cfg, site) == null;
+        int port;
+        try { port = Lan.Enable(_cfg, site); }
+        catch (Exception ex) { Log(ex.Message); return; }
+
+        if (isNew && !Lan.FirewallAllowed() && MessageBox.Show(this,
+                L.T($"Para que el móvil pueda entrar, Windows tiene que permitir la conexión (solo desde tu red local y solo en los puertos {Lan.FirstPort}-{Lan.LastPort}). Se pedirá permiso de administrador una sola vez.\n\n¿Permitir ahora?"),
+                L.T("Abrir en el móvil"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes
+            && !Lan.AllowFirewall())
+            Log(L.T("No se creó la regla del firewall de Windows: puede que el móvil no consiga entrar."));
+
+        if (!_apache.IsRunning) await RunBusy(() => _apache.StartAsync(Log), _apache);
+        else if (isNew) await RunBusy(() => _apache.RestartAsync(Log), _apache);
+        if (!_apache.IsRunning) { Log(L.T("Apache no está encendido: no se puede abrir el sitio en el móvil.")); return; }
+
+        var url = $"http://{ip}:{port}/";
+        Log(L.T($"{site.Host} en el móvil: {url}"));
+        ShowWindow();
+        using var dlg = new ShareForm(site.Host, lan: true);
+        dlg.ShowUrl(url, L.T("Escanea el código con el móvil. Tiene que estar conectado a la misma red Wi‑Fi que esta PC.") + "\n" +
+                         L.T("Funciona mientras Servix y Apache estén encendidos."));
+        dlg.ShowDialog(this);
+        if (!dlg.StopRequested) return;
+        Lan.Disable(_cfg, site);
+        if (_apache.IsRunning) await RunBusy(() => _apache.RestartAsync(Log), _apache);
+        Log(L.T($"{site.Host} ya no se abre desde el móvil."));
+    }
+
+    private void ToggleLaravelScheduler(Site site, string folder)
+    {
+        var task = Scheduler.LaravelTask(_cfg, folder);
+        if (task is { Enabled: true })
+        {
+            _cfg.Tasks.Remove(task);
+            Log(L.T($"Programador de Laravel desactivado para {site.Host}."));
+        }
+        else
+        {
+            if (task != null) task.Enabled = true;
+            else
+            {
+                var name = "laravel-" + site.Name;
+                for (int i = 2; _cfg.Tasks.Any(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)); i++) name = $"laravel-{site.Name}-{i}";
+                _cfg.Tasks.Add(new ScheduledTask { Name = name, Command = Scheduler.LaravelCommand, Folder = folder, Minutes = 1 });
+            }
+            Log(L.T($"Programador de Laravel activado para {site.Host}: Servix ejecutará \"php artisan schedule:run\" cada minuto mientras esté abierto."));
+        }
+        _cfg.Save();
+    }
+
+    /// <summary>PATH para una tarea: con la versión de PHP del sitio al que pertenece su carpeta.</summary>
+    private string TaskPath(ScheduledTask t)
+    {
+        var site = _siteList.FirstOrDefault(s => s.Folder.Length > 0 && t.Folder.Length > 0
+            && (Scheduler.SameDir(s.Folder, t.Folder) || Path.GetFullPath(t.Folder).StartsWith(Path.GetFullPath(s.Folder).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)));
+        return DevPath(site == null ? null : SitePhpDir(site));
+    }
+
+    private void RunTasks() => Scheduler.Tick(_cfg, TaskPath, Log);
+
+    private TasksForm? _tasks;
+
+    private void OpenTasks()
+    {
+        if (_tasks is { IsDisposed: false }) { _tasks.Activate(); return; }
+        _tasks = new TasksForm(_cfg, TaskPath, f => OpenLogs(f));
+        _tasks.Show();
     }
 
     private void AddPhpItems(ToolStripItemCollection m, Site site, string folder, bool idle)
@@ -104,6 +183,8 @@ public partial class MainForm
             : Act(L.T("Compartir en internet..."), () => ShareSite(site), idle));
         if (shared?.Url is string publicUrl)
             m.Add(Act(L.T("Copiar enlace público"), () => { try { Clipboard.SetText(publicUrl); } catch { } }));
+        m.Add(Act(Lan.Port(_cfg, site) != null ? L.T("Abrir en el móvil (activo)...") : L.T("Abrir en el móvil..."),
+            () => _ = OpenOnPhone(site), idle));
         m.Add(Act(L.T("Personalizar configuración de Apache"), () =>
         {
             bool custom = SiteTemplates.IsCustom(true, site.Host);

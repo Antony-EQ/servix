@@ -16,11 +16,17 @@ internal static class Program
 
         // Instalador: el mismo Servix.exe renombrado como Servix-Setup-x.y.z.exe.
         // (Antes de Config.Load, para no crear archivos de configuración en la carpeta de descargas.)
-        // Instalación silenciosa: Servix-Setup.exe --install "C:\Servix" [--desktop] [--startmenu] [--autostart] [--vcredist] [--essentials]
-        if (Installer.IsSetupExe && args.Length >= 2 && args[0] == "--install")
+        // Instalación silenciosa: Servix-Setup.exe --install ["C:\Servix"] [--location <carpeta>] [--desktop] [--startmenu]
+        //                        [--autostart] [--vcredist] [--essentials]
+        // Sin carpeta se usa la de la instalación anterior (o C:\Servix); --location tiene prioridad (la usa winget).
+        if (Installer.IsSetupExe && args.Length >= 1 && args[0] == "--install")
         {
             L.Apply("auto");
-            var o = new Installer.Options(args[1], args.Contains("--desktop"), args.Contains("--startmenu"),
+            var loc = Array.IndexOf(args, "--location");
+            var folder = loc >= 0 && loc + 1 < args.Length ? args[loc + 1]
+                : args.Length >= 2 && !args[1].StartsWith("--") ? args[1]
+                : Installer.InstalledFolder() ?? Installer.DefaultFolder;
+            var o = new Installer.Options(folder, args.Contains("--desktop"), args.Contains("--startmenu"),
                 args.Contains("--autostart"), args.Contains("--vcredist"), args.Contains("--essentials"));
             try { Installer.InstallAsync(o, _ => { }).GetAwaiter().GetResult(); return 0; }
             catch { return 1; }

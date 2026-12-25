@@ -7,11 +7,17 @@
 !/README.md
 !/LICENSE
 !/build-release.ps1
+!/global.json
 !/docs/
 !/src/
+!/tests/
+!/packaging/
 
 # Compilados de .NET
 /src/bin/
 /src/obj/
+/tests/*/bin/
+/tests/*/obj/
 *.user
 .vs/
+/packaging/winget/manifests/

@@ -550,7 +550,8 @@ public partial class MainForm : Form
                            nameof(Config.Language), nameof(Config.MySqlBackupEnabled), nameof(Config.MySqlBackupHours),
                            nameof(Config.MySqlBackupKeep), nameof(Config.ShareProvider),
                            nameof(Config.WindowsPath), nameof(Config.TerminalHotkey), nameof(Config.Theme),
-                           nameof(Config.CheckUpdates), nameof(Config.SkippedVersion), nameof(Config.WatchServices)];
+                           nameof(Config.CheckUpdates), nameof(Config.SkippedVersion), nameof(Config.WatchServices),
+                           nameof(Config.Tasks)];
         bool languageChanged = next.Language != _cfg.Language || next.Theme != _cfg.Theme;
         bool affectsServices = typeof(Config).GetProperties()
             .Where(p => p.CanRead && p.CanWrite && !uiOnly.Contains(p.Name))
@@ -673,7 +674,8 @@ public partial class MainForm : Form
         RefreshSites();
         RefreshStatus();
         _timer.Start();
-        _backupTimer.Tick += (_, _) => { CheckBackup(); MaybeCheckUpdates(); };
+        Scheduler.Start(_cfg);
+        _backupTimer.Tick += (_, _) => { CheckBackup(); MaybeCheckUpdates(); RunTasks(); };
         _backupTimer.Start();
 
         InitUpdates();

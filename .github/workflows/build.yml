@@ -16,15 +16,21 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Solo dice si hay certificado de firma (secreto SIGN_PFX_BASE64); el certificado no se expone aquí.
+      HAS_SIGNING: ${{ secrets.SIGN_PFX_BASE64 != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
       - name: Compilar
         run: dotnet build src -c Release --nologo
+
+      - name: Pruebas automáticas
+        run: dotnet test --project tests/Servix.Tests -c Release
 
       - name: Comprobar que la etiqueta coincide con la versión del proyecto
         if: startsWith(github.ref, 'refs/tags/v')
@@ -33,9 +39,21 @@ jobs:
           $version = ([xml](Get-Content src/Servix.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           if ("v$version" -ne "${{ github.ref_name }}") { throw "La etiqueta ${{ github.ref_name }} no coincide con <Version>$version</Version> de Servix.csproj" }
 
+      - name: Preparar el certificado de firma (si está configurado)
+        if: startsWith(github.ref, 'refs/tags/v') && env.HAS_SIGNING == 'true'
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'servix-sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          "SERVIX_SIGN_PFX=$pfx" >> $env:GITHUB_ENV
+
       - name: Generar el instalador
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
+        env:
+          SERVIX_SIGN_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
         run: ./build-release.ps1
 
       - name: Publicar en Releases

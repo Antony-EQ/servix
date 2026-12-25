@@ -213,14 +213,21 @@ public static class Share
     /// </summary>
     private const string PrependPhp = """
         <?php
-        // Generado por Servix. Solo actúa cuando el sitio está compartido (Menú → www → Compartir).
+        // Generado por Servix. Solo actúa cuando el sitio está compartido (Menú → www → Compartir)
+        // o abierto en el móvil (http://IP:puerto en la red local).
         if (!getenv('SERVIX_LOCAL_HOST')) return;
         $__svxHost = $_SERVER['HTTP_HOST'] ?? '';
         $__svxLocal = getenv('SERVIX_LOCAL_HOST') ?: '';
-        $__svxPublic = 'https://' . $__svxHost;
-        $_SERVER['HTTPS'] = 'on';
-        $_SERVER['SERVER_PORT'] = 443;
-        $_SERVER['REQUEST_SCHEME'] = 'https';
+        $__svxScheme = getenv('SERVIX_SCHEME') === 'http' ? 'http' : 'https';
+        $__svxPublic = $__svxScheme . '://' . $__svxHost;
+        if ($__svxScheme === 'https') {
+            $_SERVER['HTTPS'] = 'on';
+            $_SERVER['SERVER_PORT'] = 443;
+        } else {
+            unset($_SERVER['HTTPS']);
+            $_SERVER['SERVER_PORT'] = (int)(explode(':', $__svxHost)[1] ?? 80);
+        }
+        $_SERVER['REQUEST_SCHEME'] = $__svxScheme;
         // WordPress: usa la dirección pública aunque wp-config.php defina otra (se silencia solo ese aviso).
         if (!defined('WP_HOME')) {
             define('WP_HOME', $__svxPublic);
@@ -238,12 +245,12 @@ public static class Share
             $GLOBALS['wp_filter'][$__svxHook][PHP_INT_MAX][] = ['function' => '__return_false', 'accepted_args' => 1];
         }
         if ($__svxLocal !== '' && $__svxHost !== '') {
-            $__svxFix = function ($text) use ($__svxLocal, $__svxHost, $__svxPublic) {
+            $__svxFix = function ($text) use ($__svxLocal, $__svxHost, $__svxPublic, $__svxScheme) {
                 return str_replace(
                     ['https://' . $__svxLocal, 'http://' . $__svxLocal, 'https:\/\/' . $__svxLocal, 'http:\/\/' . $__svxLocal,
                      'https%3A%2F%2F' . $__svxLocal, 'http%3A%2F%2F' . $__svxLocal, '//' . $__svxLocal],
-                    [$__svxPublic, $__svxPublic, 'https:\/\/' . $__svxHost, 'https:\/\/' . $__svxHost,
-                     'https%3A%2F%2F' . $__svxHost, 'https%3A%2F%2F' . $__svxHost, '//' . $__svxHost],
+                    [$__svxPublic, $__svxPublic, $__svxScheme . ':\/\/' . $__svxHost, $__svxScheme . ':\/\/' . $__svxHost,
+                     $__svxScheme . '%3A%2F%2F' . $__svxHost, $__svxScheme . '%3A%2F%2F' . $__svxHost, '//' . $__svxHost],
                     $text);
             };
             // Contenido de la página (enlaces, estilos, imágenes...).

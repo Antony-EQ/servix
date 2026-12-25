@@ -70,6 +70,12 @@ public class Config
     /// <summary>Sitios que redirigen a un puerto local (nombre → puerto): miapp.test → localhost:3000.</summary>
     public Dictionary<string, int> ProxySites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Comandos que Servix ejecuta cada cierto tiempo (Tareas programadas).</summary>
+    public List<ScheduledTask> Tasks { get; set; } = [];
+
+    /// <summary>Sitios abiertos en la red local (nombre del sitio → puerto), para verlos desde el móvil.</summary>
+    public Dictionary<string, int> LanSites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public bool StartAllOnLaunch { get; set; }
     public bool CloseToTray { get; set; } = true;
     public bool StartWithWindows { get; set; }

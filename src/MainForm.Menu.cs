@@ -85,32 +85,52 @@ public partial class MainForm
         SyncWindowsPath();
     }
 
-    private void RestoreBackup()
+    private IEnumerable<DbBackup> Backups() =>
+        [DbBackup.MySql(_cfg, _mysql), DbBackup.MariaDb(_cfg, _mariadb), DbBackup.Postgres(_cfg, _postgres)];
+
+    private void RestoreBackup(DbBackup backup)
     {
-        Directory.CreateDirectory(MySqlBackup.Dir);
+        Directory.CreateDirectory(backup.Dir);
         using var dlg = new OpenFileDialog
         {
-            Title = L.T("Restaurar copia de MySQL"), InitialDirectory = MySqlBackup.Dir,
+            Title = L.T($"Restaurar copia de {backup.Title}"), InitialDirectory = backup.Dir,
             Filter = L.T("Copias de Servix (*.zip)|*.zip"),
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string[] dbs;
-        try { dbs = MySqlBackup.Contents(dlg.FileName); }
+        try { dbs = DbBackup.Contents(dlg.FileName); }
         catch (Exception ex) { Log(ex.Message); return; }
         if (dbs.Length == 0) { Log(L.T("Esa copia no contiene bases de datos.")); return; }
         if (MessageBox.Show(this,
                 L.T($"Se reemplazarán estas bases de datos con el contenido de la copia:\n\n{string.Join(", ", dbs)}\n\n¿Continuar?"),
-                L.T("Restaurar copia de MySQL"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                L.T($"Restaurar copia de {backup.Title}"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
-        Run(() => MySqlBackup.RestoreAsync(_cfg, _mysql, dlg.FileName, Log), _mysql);
+        Run(() => backup.RestoreAsync(dlg.FileName, Log), backup.Service);
     }
 
-    /// <summary>Hace la copia automática de MySQL cuando toca (se llama cada minuto).</summary>
+    /// <summary>Hace las copias automáticas de las bases de datos cuando tocan (se llama cada minuto).</summary>
     private void CheckBackup()
     {
-        if (_busy || !_mysql.Enabled || !_mysql.IsRunning || !MySqlBackup.IsDue(_cfg)) return;
-        _ = MySqlBackup.RunAsync(_cfg, _mysql, m => BeginInvoke(() => Log(m)));
+        if (_busy) return;
+        foreach (var b in Backups())
+            if (b.Service.Enabled && b.Service.IsRunning && b.IsDue(_cfg))
+                _ = b.RunAsync(_cfg, m => BeginInvoke(() => Log(m)));
     }
+
+    /// <summary>Submenú "Copias de seguridad" de MySQL, MariaDB o PostgreSQL.</summary>
+    private ToolStripMenuItem BackupMenu(DbBackup backup, bool idle) => Sub(L.T("Copias de seguridad"), b =>
+    {
+        b.Add(Act(L.T("Hacer copia ahora"), () => _ = backup.RunAsync(_cfg, Log), backup.Service.IsRunning));
+        b.Add(Act(L.T("Restaurar copia..."), () => RestoreBackup(backup), idle && backup.Service.IsRunning));
+        b.Add(Act(L.T("Abrir carpeta de copias"), () => { Directory.CreateDirectory(backup.Dir); Proc.Open(backup.Dir); }));
+        var last = backup.List().FirstOrDefault();
+        b.Add(Sep());
+        b.Add(new ToolStripMenuItem(last == null ? L.T("Todavía no hay copias")
+            : L.T($"Última: {last.LastWriteTime:g}")) { Enabled = false });
+        b.Add(new ToolStripMenuItem(_cfg.MySqlBackupEnabled
+            ? L.T($"Automáticas cada {_cfg.MySqlBackupHours} h (se guardan {_cfg.MySqlBackupKeep})")
+            : L.T("Copias automáticas desactivadas")) { Enabled = false });
+    });
 
     /// <summary>Opciones de plantilla: editarla, restaurarla y personalizar un sitio concreto.</summary>
     private void AddTemplateItems(ToolStripItemCollection m, bool apache)
@@ -372,6 +392,7 @@ public partial class MainForm
             m.Add(Act(L.T("Mostrar ventana"), ShowWindow));
             m.Add(Act(L.T("Abrir carpeta de Servix"), () => Proc.Open(Paths.Root)));
             m.Add(Act(L.T("Ver registros..."), () => OpenLogs()));
+            m.Add(Act(L.T("Tareas programadas..."), OpenTasks));
             m.Add(Act(L.T("Abrir carpeta de registros"), () => OpenFile(Paths.Logs, L.T("La carpeta de registros"))));
             m.Add(Sep());
             m.Add(new ToolStripMenuItem(L.T($"Versión {L.Version}")) { Enabled = false });
@@ -419,6 +440,7 @@ public partial class MainForm
             foreach (var t in set.Items)
                 m.Add(t == null ? Sep() : Act(t.Name + "...", () => CreateProject(t, set), idle));
             m.Add(Sep());
+            m.Add(Act(L.T("Desde un repositorio Git..."), CreateFromGit, idle));
             m.Add(Act(L.T("Configurar plantillas..."), () => OpenFile(AppTemplates.ConfFile, L.T("El archivo de plantillas"))));
         }));
 
@@ -485,19 +507,7 @@ public partial class MainForm
             m.Add(Act(L.T("Registro de errores"), () => OpenFile(Path.Combine(Paths.Logs, "mysql_error.log"), L.T("El registro de MySQL"))));
             m.Add(Act(L.T("Carpeta de datos"), () => OpenFile(_cfg.MySqlDataDir, L.T("La carpeta de datos"))));
             m.Add(Sep());
-            m.Add(Sub(L.T("Copias de seguridad"), b =>
-            {
-                b.Add(Act(L.T("Hacer copia ahora"), () => _ = MySqlBackup.RunAsync(_cfg, _mysql, Log), _mysql.IsRunning));
-                b.Add(Act(L.T("Restaurar copia..."), RestoreBackup, idle && _mysql.IsRunning));
-                b.Add(Act(L.T("Abrir carpeta de copias"), () => { Directory.CreateDirectory(MySqlBackup.Dir); Proc.Open(MySqlBackup.Dir); }));
-                var last = MySqlBackup.List().FirstOrDefault();
-                b.Add(Sep());
-                b.Add(new ToolStripMenuItem(last == null ? L.T("Todavía no hay copias")
-                    : L.T($"Última: {last.LastWriteTime:g}")) { Enabled = false });
-                b.Add(new ToolStripMenuItem(_cfg.MySqlBackupEnabled
-                    ? L.T($"Automáticas cada {_cfg.MySqlBackupHours} h (se guardan {_cfg.MySqlBackupKeep})")
-                    : L.T("Copias automáticas desactivadas")) { Enabled = false });
-            }));
+            m.Add(BackupMenu(DbBackup.MySql(_cfg, _mysql), idle));
         }));
 
         if (_mailpit.Enabled) items.Add(Sub(L.T("Mailpit"), m =>
@@ -530,6 +540,7 @@ public partial class MainForm
             m.Add(Sep());
             m.Add(Act(L.T("Registro de errores"), () => OpenFile(Path.Combine(Paths.Logs, "mariadb_error.log"), L.T("El registro de MariaDB"))));
             m.Add(Act(L.T("Carpeta de datos"), () => OpenFile(MariaDbService.DataDir, L.T("La carpeta de datos"))));
+            m.Add(BackupMenu(DbBackup.MariaDb(_cfg, _mariadb), idle));
         }));
         if (_postgres.Enabled) items.Add(Sub("PostgreSQL", m =>
         {
@@ -541,6 +552,7 @@ public partial class MainForm
             m.Add(Sep());
             m.Add(Act(L.T("Registro de errores"), () => OpenFile(Path.Combine(Paths.Logs, "postgresql.log"), L.T("El registro de PostgreSQL"))));
             m.Add(Act(L.T("Carpeta de datos"), () => OpenFile(_postgres.DataDir, L.T("La carpeta de datos"))));
+            m.Add(BackupMenu(DbBackup.Postgres(_cfg, _postgres), idle));
         }));
         if (_mongo.Enabled) items.Add(Sub("MongoDB", m =>
         {
@@ -810,6 +822,29 @@ public partial class MainForm
     }
 
     /// <summary>Recarga los servidores web para que el nuevo sitio .test exista y lo abre.</summary>
+    private void CreateFromGit()
+    {
+        var repo = PromptForm.Ask(this, L.T("Proyecto desde Git"),
+            L.T("Dirección del repositorio. Se clonará en www, se instalarán sus dependencias (Composer, npm) y, si es Laravel, se preparará su .env."),
+            validate: GitProjects.ValidateUrl);
+        if (repo == null) return;
+        var name = PromptForm.Ask(this, L.T("Proyecto desde Git"),
+            L.T($"Nombre de la carpeta (el sitio será http://{_cfg.SiteHost("nombre")}):"), GitProjects.SuggestName(repo),
+            v => PromptForm.ValidName(v)
+                 ?? (Directory.Exists(ProjectCreator.DirFor(_cfg, v)) ? L.T("Ya existe una carpeta con ese nombre en www.") : null));
+        if (name == null) return;
+        var url = $"{(_cfg.SslEnabled ? "https" : "http")}://{_cfg.SiteHost(name)}";
+        var devPath = DevPath();
+        Run(async () =>
+        {
+            if (await GitProjects.CreateAsync(_cfg, repo, name, devPath, () => ProjectCreator.EnsureDatabase(_mysql, name, Log), Log))
+            {
+                Log(L.T($"Proyecto '{name}' listo."));
+                BeginInvoke(() => _ = FinishProject(url));
+            }
+        });
+    }
+
     private async Task FinishProject(string url, string path = "/")
     {
         RefreshSites();
