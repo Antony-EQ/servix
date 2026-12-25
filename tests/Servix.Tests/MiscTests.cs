@@ -248,3 +248,32 @@ public class NetTests
         finally { listener.Stop(); }
     }
 }
+
+public class PhpIniTests
+{
+    [Fact]
+    public void El_php_ini_nuevo_trae_mysql_y_las_extensiones_habituales()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "servix-php-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(Path.Combine(dir, "ext"));
+        foreach (var e in new[] { "mysqli", "pdo_mysql", "mbstring", "curl", "exif" }) File.WriteAllText(Path.Combine(dir, "ext", $"php_{e}.dll"), "");
+        try
+        {
+            var dev = "; On windows:\n;   extension=mysqli\n;extension_dir = \"ext\"\n;extension=curl\n;extension=mbstring\n;extension=exif      ; Must be after mbstring\n;extension=mysqli\n;extension=pdo_mysql\n;extension=oci8_19\n;extension=xsl\nmemory_limit = 128M\nupload_max_filesize = 2M\n";
+            var ini = ApacheService.DevelopmentIni(dev, dir);
+
+            Assert.Contains($"extension_dir = \"{dir.Replace('\\', '/')}/ext\"", ini);
+            Assert.Contains("\nextension=mysqli\n", ini);
+            Assert.Contains(";   extension=mysqli", ini);  // el ejemplo de la documentación no se toca (no se carga dos veces)
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(ini, "(?m)^extension=mysqli"));
+            Assert.Contains("\nextension=pdo_mysql\n", ini);
+            Assert.Contains("\nextension=curl\n", ini);
+            Assert.Contains("\nextension=exif      ; Must be after mbstring", ini);
+            Assert.Contains(";extension=xsl", ini);      // no está la DLL: se deja como estaba
+            Assert.Contains(";extension=oci8_19", ini);  // no es de las habituales
+            Assert.Contains("memory_limit = 512M", ini);
+            Assert.Contains("upload_max_filesize = 128M", ini);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

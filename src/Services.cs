@@ -171,10 +171,38 @@ public class ApacheService(Config cfg) : Service(cfg)
         var dev = Path.Combine(phpDir, "php.ini-development");
         if (File.Exists(dev))
         {
-            File.Copy(dev, ini);
-            return L.T("PHP: se creó php.ini desde php.ini-development (revisa las extensiones).");
+            File.WriteAllText(ini, DevelopmentIni(File.ReadAllText(dev), phpDir));
+            return L.T("PHP: se creó php.ini con las extensiones habituales (MySQL, PDO, mbstring, curl, gd, intl, zip...).");
         }
         return L.T("PHP: esta versión no tiene php.ini; PHP funcionará sin extensiones.");
+    }
+
+    /// <summary>Extensiones que se activan en un php.ini nuevo (las que traiga esa versión de PHP).</summary>
+    internal static readonly string[] CommonExtensions =
+        ["bz2", "curl", "fileinfo", "gd", "gettext", "intl", "mbstring", "exif", "mysqli", "openssl",
+         "pdo_mysql", "pdo_pgsql", "pdo_sqlite", "pgsql", "sodium", "sqlite3", "xsl", "zip"];
+
+    /// <summary>
+    /// php.ini de desarrollo listo para usar: carpeta de extensiones con ruta completa (desde Apache una ruta relativa
+    /// no siempre se encuentra), las extensiones habituales activadas y límites cómodos para WordPress y Laravel.
+    /// </summary>
+    internal static string DevelopmentIni(string text, string phpDir)
+    {
+        var ext = Path.Combine(phpDir, "ext");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(?m)^\s*;?\s*extension_dir\s*=\s*""ext""\s*$",
+            $"extension_dir = \"{Paths.Fwd(ext)}\"");
+        foreach (var name in CommonExtensions)
+        {
+            // Solo si la versión trae la DLL (p. ej. PHP 8.x ya no tiene algunas, o las integra).
+            if (Directory.Exists(ext) && !File.Exists(Path.Combine(ext, $"php_{name}.dll"))) continue;
+            // La línea real empieza justo con ";extension=" (los ejemplos de la documentación llevan espacios tras el ";").
+            // Puede llevar un comentario al final (exif: "; Must be after mbstring..."). Solo la primera.
+            text = new System.Text.RegularExpressions.Regex($@"(?m)^;extension=(php_)?{name}(\.dll)?(?=\s*(;.*)?\r?$)")
+                .Replace(text, $"extension={name}", 1);
+        }
+        foreach (var (key, value) in new[] { ("memory_limit", "512M"), ("upload_max_filesize", "128M"), ("post_max_size", "128M"), ("max_execution_time", "120") })
+            text = System.Text.RegularExpressions.Regex.Replace(text, $@"(?m)^\s*{key}\s*=.*$", $"{key} = {value}");
+        return text;
     }
 
     private string SslConf() => !Cfg.SslEnabled ? "# SSL desactivado" : $"""

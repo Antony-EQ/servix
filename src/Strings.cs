@@ -865,5 +865,10 @@ public static class L
         ["Servix ejecuta estos comandos cada cierto tiempo mientras está abierto, con PHP, Composer, Node y Git a mano. La salida de cada tarea queda en su registro."] = "Servix runs these commands periodically while it's open, with PHP, Composer, Node and Git available. Each task's output is kept in its log.",
         ["Vacía = la carpeta www."] = "Empty = the www folder.",
         ["¿Quitar la tarea \"{0}\"?"] = "Remove the task \"{0}\"?",
+        ["PHP: se creó php.ini con las extensiones habituales (MySQL, PDO, mbstring, curl, gd, intl, zip...)."] = "PHP: php.ini created with the usual extensions (MySQL, PDO, mbstring, curl, gd, intl, zip...).",
+        ["Paquete desconocido: {0}."] = "Unknown package: {0}.",
+        ["Uso: servix add <paquete> [...]  (o: servix add basics). Paquetes: {0}"] = "Usage: servix add <package> [...]  (or: servix add basics). Packages: {0}",
+        ["{0}: no se encontró ninguna versión para descargar."] = "{0}: no version was found to download.",
+        ["{0}: no se pudo instalar: {1}"] = "{0}: couldn't be installed: {1}",
     };
 }
