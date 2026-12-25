@@ -60,8 +60,12 @@ jobs:
           $db = new mysqli('127.0.0.1', 'root', '', '', 3306);
           echo 'servix-ok php=' . PHP_VERSION . ' mysql=' . $db->server_info;
           '@
-          $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList 'start', 'all' -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\start.txt"
-          Get-Content "$env:RUNNER_TEMP\start.txt"
+          # Se espera solo a Servix (WaitForExit): Start-Process -Wait esperaría también a Apache y MySQL, que siguen encendidos.
+          $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList 'start', 'all' -PassThru -NoNewWindow `
+               -RedirectStandardOutput "$env:RUNNER_TEMP\start.txt" -RedirectStandardError "$env:RUNNER_TEMP\start-err.txt"
+          $null = $p.Handle  # para poder leer ExitCode al terminar
+          if (-not $p.WaitForExit(600000)) { throw 'servix start all no terminó en 10 minutos' }
+          Get-Content "$env:RUNNER_TEMP\start.txt", "$env:RUNNER_TEMP\start-err.txt"
           if ($p.ExitCode -ne 0) { throw "servix start all terminó con $($p.ExitCode)" }
 
       - name: Comprobar los sitios
@@ -82,7 +86,7 @@ jobs:
 
       - name: Apagar y desinstalar
         run: |
-          Start-Process C:\Servix\app\Servix.exe -ArgumentList 'stop', 'all' -Wait -NoNewWindow
+          [Diagnostics.Process]::Start('C:\Servix\app\Servix.exe', 'stop all').WaitForExit()
           Start-Process C:\Servix\app\Servix.exe -ArgumentList '--uninstall', '--quiet' -Wait
           Start-Sleep 5
           if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Servix') { throw 'Quedó la entrada de desinstalación' }
