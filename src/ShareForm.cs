@@ -28,6 +28,7 @@ public sealed class ShareForm : Form
         Text = L.T($"Compartir {host}");
         Font = Theme.Body;
         BackColor = Theme.Card;
+        ForeColor = Theme.Text;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;

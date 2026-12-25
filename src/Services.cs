@@ -98,6 +98,8 @@ public class ApacheService(Config cfg) : Service(cfg)
             return;
         }
 
+        if (!await PhpPools.EnsureRunning(Cfg, PhpPools.Needed(Cfg, Sites, PhpDir), log))
+            log(L.T($"Apache: algunos sitios con otra versión de PHP no funcionarán. Revisa {Path.Combine(Paths.Tmp, "php_errors.log")}"));
         Proc.StartHidden(httpd, $"-f \"{Paths.ApacheConf}\"", Env());
         if (await Net.WaitAsync(Port, true, 15000))
             log(L.T($"Apache {Version} iniciado en el puerto {Port}{(Cfg.SslEnabled ? L.T($" y {Cfg.ApacheSslPort} (SSL)") : "")} ") +
@@ -109,6 +111,7 @@ public class ApacheService(Config cfg) : Service(cfg)
     public override async Task StopAsync(Action<string> log)
     {
         Proc.KillUnder("httpd", Path.Combine(Cfg.BinRoot, "apache"));
+        if (!Net.IsListening(Cfg.NginxPort)) PhpPools.StopAll(Cfg); // Nginx también los usa
         if (await Net.WaitAsync(Port, false, 10000)) log(L.T("Apache detenido."));
         else log(L.T($"Apache: el puerto {Port} sigue ocupado por otro programa."));
     }
@@ -124,9 +127,9 @@ public class ApacheService(Config cfg) : Service(cfg)
     {
         EnsurePhpIni();
         if (PhpMail.Configure(Cfg, PhpDir) is string mailMsg) log?.Invoke(mailMsg);
-        var sites = VirtualHosts.WriteApacheConfs(Cfg);
+        var sites = VirtualHosts.WriteApacheConfs(Cfg, PhpDir);
         if (Cfg.SslEnabled) Ssl.EnsureSiteCert(sites.Select(s => s.Host), log);
-        WriteHttpdConf();
+        WriteHttpdConf(sites);
         return Proc.Run(Path.Combine(Dir!, "bin", "httpd.exe"), $"-t -f \"{Paths.ApacheConf}\"", env: Env());
     }
 
@@ -176,8 +179,12 @@ public class ApacheService(Config cfg) : Service(cfg)
         SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
         """;
 
-    private void WriteHttpdConf()
+    private void WriteHttpdConf(List<Site> sites)
     {
+        var pools = PhpPools.Needed(Cfg, sites, PhpDir);
+        string? ShareHandler(string host) =>
+            sites.FirstOrDefault(s => s.Host.Equals(host, StringComparison.OrdinalIgnoreCase)) is { } site &&
+            PhpPools.For(Cfg, site, PhpDir) is string own ? PhpPools.ApacheHandler(own) : null;
         Directory.CreateDirectory(Path.GetDirectoryName(Paths.ApacheConf)!);
         Directory.CreateDirectory(Paths.ApacheCustom);
         Directory.CreateDirectory(Paths.Logs);
@@ -273,10 +280,14 @@ public class ApacheService(Config cfg) : Service(cfg)
                 AddType application/x-httpd-php .php
             </IfModule>
 
+            {{(pools.Count > 0 || sites.Any(s => s.ProxyPort > 0) ? "LoadModule proxy_module modules/mod_proxy.so" : "")}}
+            {{(sites.Any(s => s.ProxyPort > 0) ? "LoadModule proxy_http_module modules/mod_proxy_http.so" : "")}}
+            {{PhpPools.ApacheConf(Cfg, pools)}}
+
             IncludeOptional "{{Paths.Fwd(Paths.ApacheSites)}}/*.conf"
             IncludeOptional "{{Paths.Fwd(Paths.ApacheCustom)}}/*.conf"
 
-            {{Share.ApacheConf()}}
+            {{Share.ApacheConf(ShareHandler)}}
             """);
     }
 }

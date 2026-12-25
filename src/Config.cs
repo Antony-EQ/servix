@@ -65,6 +65,10 @@ public class Config
     public string? PythonVersion { get; set; }
     public string? RubyVersion { get; set; }
     public string? GoVersion { get; set; }
+    /// <summary>PHP propio de algunos sitios: nombre del sitio → carpeta de bin\php. Los demás usan PhpVersion.</summary>
+    public Dictionary<string, string> SitePhp { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Sitios que redirigen a un puerto local (nombre → puerto): miapp.test → localhost:3000.</summary>
+    public Dictionary<string, int> ProxySites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool StartAllOnLaunch { get; set; }
     public bool CloseToTray { get; set; } = true;
@@ -72,6 +76,8 @@ public class Config
     public bool StartMinimized { get; set; }
     /// <summary>Al abrirse (y una vez al día), Servix consulta en GitHub si hay una versión nueva.</summary>
     public bool CheckUpdates { get; set; } = true;
+    /// <summary>Si un servicio encendido se cierra solo, Servix avisa y lo vuelve a encender.</summary>
+    public bool WatchServices { get; set; } = true;
     /// <summary>Versión que el usuario decidió omitir (no se vuelve a avisar de ella).</summary>
     public string? SkippedVersion { get; set; }
     /// <summary>auto | cmder | wt | cmd</summary>
@@ -80,6 +86,8 @@ public class Config
     public bool TerminalHotkey { get; set; } = true;
     /// <summary>Idioma de la interfaz: "auto" (el de Windows), "es" o "en".</summary>
     public string Language { get; set; } = "auto";
+    /// <summary>Tema de la interfaz: "auto" (el de Windows), "light" u "dark".</summary>
+    public string Theme { get; set; } = "auto";
     /// <summary>Carpetas que Servix agregó al PATH de Windows (separadas por ;). Vacío = no está en el PATH.</summary>
     public string WindowsPath { get; set; } = "";
     /// <summary>Con qué se comparten los sitios: "cloudflare" (sin cuenta) o "ngrok".</summary>

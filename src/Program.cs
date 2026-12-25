@@ -8,6 +8,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Tema claro u oscuro, antes de crear cualquier ventana. (El instalador no lee la configuración.)
+        var theme = "auto";
+        if (!Installer.IsSetupExe && File.Exists(Paths.ConfigFile))
+            try { theme = Config.Load().Theme; } catch { /* config dañada: se usa el de Windows */ }
+        Theme.Init(theme);
+
         // Instalador: el mismo Servix.exe renombrado como Servix-Setup-x.y.z.exe.
         // (Antes de Config.Load, para no crear archivos de configuración en la carpeta de descargas.)
         // Instalación silenciosa: Servix-Setup.exe --install "C:\Servix" [--desktop] [--startmenu] [--autostart] [--vcredist] [--essentials]
@@ -127,6 +133,14 @@ internal static class Program
                 return 0;
             }
             catch (Exception ex) { W("error: " + ex.Message); return 1; }
+        }
+
+        // Modo de prueba: abre solo el visor de registros.
+        if (args.Length is 1 or 2 && args[0] == "--logs")
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new LogViewerForm(args.Length == 2 ? Path.GetFullPath(args[1]) : null));
+            return 0;
         }
 
         // Modo de prueba: abre solo la ventana de Quick add.

@@ -4,7 +4,10 @@ using System.Text.RegularExpressions;
 
 namespace Servix;
 
-public record Site(string Host, string DocumentRoot);
+/// <param name="Name">Nombre del sitio (carpeta normalizada: "mi-sitio").</param>
+/// <param name="Folder">Carpeta del proyecto en www (puede diferir de DocumentRoot, p. ej. Laravel usa \public).</param>
+/// <param name="ProxyPort">Si es mayor que 0, el sitio redirige a localhost:ProxyPort (Node, Vite...).</param>
+public record Site(string Host, string DocumentRoot, string Name = "", string Folder = "", int ProxyPort = 0);
 
 public static class VirtualHosts
 {
@@ -25,13 +28,18 @@ public static class VirtualHosts
             var root = new[] { "public", "web", "webroot" }
                 .Select(sub => Path.Combine(dir, sub))
                 .FirstOrDefault(p => File.Exists(Path.Combine(p, "index.php"))) ?? dir;
-            sites.Add(new Site(c.SiteHost(name), root));
+            sites.Add(new Site(c.SiteHost(name), root, name, dir, c.ProxySites.GetValueOrDefault(name)));
         }
-        return sites;
+        // Sitios que son solo un nombre y un puerto (sin carpeta en www).
+        foreach (var (name, port) in c.ProxySites.OrderBy(p => p.Key))
+            if (port > 0 && !sites.Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                sites.Add(new Site(c.SiteHost(name), c.WwwRoot, name, "", port));
+        return sites.OrderBy(s => s.Host, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>Regenera los .conf de Apache para los sitios. Devuelve la lista de sitios.</summary>
-    public static List<Site> WriteApacheConfs(Config c)
+    /// <param name="phpDir">PHP que Apache carga como módulo: los sitios con otra versión elegida usan FastCGI.</param>
+    public static List<Site> WriteApacheConfs(Config c, string? phpDir = null)
     {
         Directory.CreateDirectory(Paths.ApacheSites);
         foreach (var f in Directory.GetFiles(Paths.ApacheSites, "*.conf")) File.Delete(f);
@@ -71,7 +79,11 @@ public static class VirtualHosts
         // salvo los que tienen su propio archivo en etc\apache\custom.
         var sites = Scan(c);
         foreach (var s in sites.Where(s => !SiteTemplates.IsCustom(true, s.Host)))
-            File.WriteAllText(Path.Combine(Paths.ApacheSites, $"auto.{s.Host}.conf"), SiteTemplates.Apache(c, s));
+        {
+            var conf = SiteTemplates.Apache(c, s);
+            if (PhpPools.For(c, s, phpDir) is string own) conf = PhpPools.InjectApache(conf, own);
+            File.WriteAllText(Path.Combine(Paths.ApacheSites, $"auto.{s.Host}.conf"), conf);
+        }
         return sites;
     }
 }

@@ -117,6 +117,39 @@ public static class Proc
     }
 
     /// <summary>Termina los procesos con ese nombre cuyo ejecutable estÃ¡ dentro de <paramref name="dir"/>.</summary>
+    /// <summary>Cierra los procesos (de ese nombre) que escuchan en alguno de esos puertos. Devuelve cuántos.</summary>
+    public static int KillListening(string processName, IReadOnlyCollection<int> ports)
+    {
+        if (ports.Count == 0) return 0;
+        var pids = new HashSet<int>();
+        try
+        {
+            var (_, output) = Run("netstat.exe", "-ano -p TCP", 10000);
+            foreach (var line in output.Split('\n'))
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 5 || !parts[0].Equals("TCP", StringComparison.OrdinalIgnoreCase)) continue;
+                var colon = parts[1].LastIndexOf(':');
+                if (colon < 0 || !int.TryParse(parts[1][(colon + 1)..], out var port) || !ports.Contains(port)) continue;
+                if (int.TryParse(parts[^1], out var pid) && pid > 0) pids.Add(pid);
+            }
+        }
+        catch { return 0; }
+        int n = 0;
+        foreach (var pid in pids)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                if (!p.ProcessName.Equals(processName, StringComparison.OrdinalIgnoreCase)) continue;
+                p.Kill(true);
+                n++;
+            }
+            catch { /* ya terminó o sin acceso */ }
+        }
+        return n;
+    }
+
     public static int KillUnder(string processName, string dir)
     {
         int n = 0;

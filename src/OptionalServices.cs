@@ -46,6 +46,8 @@ public class NginxService(Config cfg) : Service(cfg)
         var ini = Path.Combine(PhpDir, "php.ini");
         for (int i = 0; i < PhpWorkers; i++)
             Proc.StartHidden(phpCgi, $"-b 127.0.0.1:{Cfg.PhpCgiPort + i}" + (File.Exists(ini) ? $" -c \"{ini}\"" : ""), env);
+        // Sitios con otra versión de PHP (los comparte con Apache si ya están encendidos).
+        await PhpPools.EnsureRunning(Cfg, PhpPools.Needed(Cfg, sites, PhpDir), log);
 
         Proc.StartHidden(Path.Combine(Dir, "nginx.exe"), $"-p \"{Paths.Fwd(Prefix)}/\" -c \"{ConfFile}\"");
         if (await Net.WaitAsync(Port, true, 10000))
@@ -58,7 +60,9 @@ public class NginxService(Config cfg) : Service(cfg)
     public override async Task StopAsync(Action<string> log)
     {
         Proc.KillUnder("nginx", Path.Combine(Cfg.BinRoot, "nginx"));
-        Proc.KillUnder("php-cgi", Path.Combine(Cfg.BinRoot, "php"));
+        // Solo sus propios php-cgi: los de los sitios con otra versión los puede estar usando Apache.
+        Proc.KillListening("php-cgi", Enumerable.Range(Cfg.PhpCgiPort, PhpWorkers).ToList());
+        if (!Net.IsListening(Cfg.ApachePort)) PhpPools.StopAll(Cfg);
         log(await Net.WaitAsync(Port, false, 10000) ? L.T("Nginx detenido.") : L.T($"Nginx: el puerto {Port} sigue ocupado."));
     }
 
@@ -112,7 +116,10 @@ public class NginxService(Config cfg) : Service(cfg)
         // Cada sitio sale de la plantilla editable (etc\templates\nginx-site.conf),
         // salvo los que tienen su propio archivo en etc\nginx\custom.
         var servers = string.Join("\n", sites.Where(s => !SiteTemplates.IsCustom(false, s.Host))
-            .Select(s => SiteTemplates.Nginx(Cfg, s, Dir!)));
+            .Select(s => PhpPools.For(Cfg, s, PhpDir) is string own
+                ? SiteTemplates.Nginx(Cfg, s, Dir!).Replace("fastcgi_pass php_upstream;", $"fastcgi_pass {PhpPools.NginxUpstream(own)};")
+                : SiteTemplates.Nginx(Cfg, s, Dir!)));
+        var pools = PhpPools.NginxConf(Cfg, PhpPools.Needed(Cfg, sites, PhpDir));
 
         File.WriteAllText(ConfFile, $$"""
             # Generado por Servix: no lo edites, se reescribe al iniciar.
@@ -142,6 +149,8 @@ public class NginxService(Config cfg) : Service(cfg)
                 upstream php_upstream {
             {{upstream}}
                 }
+            {{pools}}
+            {{(sites.Any(s => s.ProxyPort > 0) ? ProxySites.NginxMap : "")}}
 
                 server {
                     {{Listen(true)}}

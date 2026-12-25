@@ -22,6 +22,13 @@
 - **SSL con un clic.** Servix crea su propia autoridad de certificados y la instala como confiable: tus sitios abren por `https` sin advertencias. Incluye la IP de tu red para abrirlos desde otro equipo.
 - **Quick add.** Descarga e instala versiones de PHP, Apache, Nginx, MySQL, MariaDB, PostgreSQL, MongoDB, Node.js, Python, Ruby, Go, Redis, Mailpit, Composer, phpMyAdmin y Adminer desde sus sitios oficiales. También puedes **arrastrar un .zip** a la ventana.
 - **Varias versiones a la vez.** Cambia la versión de PHP, Apache, MySQL, Node.js, Python, Ruby o Go desde el menú.
+- **Una versión de PHP por sitio.** Clic derecho sobre un sitio → *Versión de PHP*: un proyecto antiguo con PHP 7.4 y otro con 8.4 funcionando a la vez (Apache y Nginx).
+- **Menú de cada sitio** (clic derecho): abrir en el navegador, carpeta, VS Code, terminal en el proyecto, versión de PHP, Xdebug, compartir y configuración propia.
+- **Xdebug con un clic.** *Menú → PHP → Xdebug*: descarga la versión que corresponde a tu PHP, la activa y prepara el `launch.json` de VS Code.
+- **Sitios para Node, Vite, Next…** `miapp.test` → `localhost:3000`, con SSL y recarga en vivo (WebSocket): *www → Nuevo sitio para un puerto* o clic derecho sobre un sitio.
+- **Vigilancia de servicios:** si Apache, MySQL u otro servicio se cierra solo, Servix avisa y lo vuelve a encender.
+- **Modo oscuro** (o automático, como Windows).
+- **Visor de registros** en vivo (Apache, PHP, MySQL, Nginx…), con filtro, "solo errores" y vaciar.
 - **Crear proyectos.** PHP en blanco, WordPress (con su base de datos y `wp-config.php`), Laravel, Symfony, CodeIgniter, CakePHP, Drupal o tus propias plantillas (`etc\quickapp.conf`).
 - **Correo de prueba.** `mail()` de PHP llega a Mailpit automáticamente.
 - **Compartir un sitio en internet** con Cloudflare Tunnel (sin cuenta) o ngrok, con código QR. WordPress se corrige al vuelo para que cargue bien por el enlace público.
@@ -85,6 +92,8 @@ dotnet run --project src
 powershell -File build-release.ps1
 ```
 
+Las versiones publicadas se compilan en GitHub Actions (`.github/workflows/build.yml`) al subir una etiqueta `vX.Y.Z`; las notas salen de `docs/releases/vX.Y.Z.md`.
+
 El mismo ejecutable es el instalador cuando su nombre empieza por `Servix-Setup`, y el programa una vez instalado.
 
 ## Aviso
@@ -100,7 +109,7 @@ Servix es un proyecto independiente y **no está afiliado** a Laragon ni a ningu
 <a id="english"></a>
 ## English
 
-**Servix** is a local development environment for Windows: Apache, Nginx, PHP, MySQL, MariaDB, PostgreSQL, MongoDB, Node.js, Python, Ruby, Go and more, with automatic `.test` sites, one-click SSL, a version installer (Quick add), project templates, Mailpit, site sharing (Cloudflare Tunnel/ngrok), MySQL backups, a Procfile, CLI commands (`servix reload`, `servix status`…) and an English/Spanish interface. Everything lives in one portable folder.
+**Servix** is a local development environment for Windows: Apache, Nginx, PHP, MySQL, MariaDB, PostgreSQL, MongoDB, Node.js, Python, Ruby, Go and more, with automatic `.test` sites, one-click SSL, a PHP version per site, Node/Vite sites on `.test`, service watchdog, dark mode, one-click Xdebug, a live log viewer, a version installer (Quick add), project templates, Mailpit, site sharing (Cloudflare Tunnel/ngrok), MySQL backups, a Procfile, CLI commands (`servix reload`, `servix status`…) and an English/Spanish interface. Everything lives in one portable folder.
 
 **Install:** download `Servix-Setup-x.y.z.exe` from [Releases](../../releases/latest), run it, keep *“Download the basics on first launch”* checked, then click **Start all**. No .NET installation required.
 

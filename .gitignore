@@ -3,6 +3,7 @@
 # Solo se suben el código, la documentación y el script de compilación.
 /*
 !/.gitignore
+!/.github/
 !/README.md
 !/LICENSE
 !/build-release.ps1

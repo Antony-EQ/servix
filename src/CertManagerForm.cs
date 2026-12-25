@@ -21,6 +21,7 @@ public sealed class CertManagerForm : Form
         Text = L.T("Certificados SSL");
         Font = Theme.Body;
         BackColor = Theme.Bg;
+        ForeColor = Theme.Text;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;

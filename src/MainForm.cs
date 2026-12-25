@@ -66,6 +66,7 @@ public partial class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         Font = Theme.Body;
         BackColor = Theme.Bg;
+        ForeColor = Theme.Text;
         DoubleBuffered = true;
 
         BuildUi();
@@ -329,7 +330,11 @@ public partial class MainForm : Form
         _sites.MouseClick += (_, e) =>
         {
             int i = _sites.IndexFromPoint(e.Location);
-            if (i >= 0 && _sites.Items[i] is string url) Proc.Open(url);
+            if (e.Button == MouseButtons.Left && i >= 0 && _sites.Items[i] is string url) Proc.Open(url);
+        };
+        _sites.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right) ShowSiteMenu(_sites.IndexFromPoint(e.Location), e.Location);
         };
 
         // Registro (consola oscura)
@@ -340,7 +345,22 @@ public partial class MainForm : Form
         var logLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
         logLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         logLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        logLayout.Controls.Add(SectionTitle(L.T("Registro"), Color.FromArgb(226, 232, 240)), 0, 0);
+        // Título y, a la derecha, el acceso al visor completo de registros.
+        var logHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
+        logHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        logHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        logHeader.Controls.Add(SectionTitle(L.T("Registro"), Color.FromArgb(226, 232, 240)), 0, 0);
+        var viewLogs = new Label
+        {
+            Text = L.T("Ver todos los registros") + " →", AutoSize = true, Font = Theme.Small,
+            ForeColor = Color.FromArgb(148, 163, 184), Cursor = Cursors.Hand, Margin = new Padding(0, 3, 4, 8),
+            UseMnemonic = false,
+        };
+        viewLogs.MouseEnter += (_, _) => viewLogs.ForeColor = Color.FromArgb(226, 232, 240);
+        viewLogs.MouseLeave += (_, _) => viewLogs.ForeColor = Color.FromArgb(148, 163, 184);
+        viewLogs.Click += (_, _) => OpenLogs();
+        logHeader.Controls.Add(viewLogs, 1, 0);
+        logLayout.Controls.Add(logHeader, 0, 0);
         logLayout.Controls.Add(_log, 0, 1);
         _log.HandleCreated += (_, _) => { try { SetWindowTheme(_log.Handle, "DarkMode_Explorer", null); } catch { } };
         logCard.Controls.Add(logLayout);
@@ -376,6 +396,9 @@ public partial class MainForm : Form
         if (e.Index == _hoverSite)
             Theme.Draw(g, L.T("Abrir  ") + Theme.GOpen, Theme.Small, Theme.Primary,
                 new Rectangle(b0.Right - 80, b0.Y, 68, b0.Height), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+        else if (SiteBadge(e.Index) is string badge)
+            Theme.Draw(g, badge, Theme.Small, Theme.Muted,
+                new Rectangle(b0.Right - 110, b0.Y, 98, b0.Height), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
     }
 
     private Control BuildActions()
@@ -526,11 +549,13 @@ public partial class MainForm : Form
                            nameof(Config.CloseToTray), nameof(Config.Terminal), nameof(Config.MySqlRootPassword),
                            nameof(Config.Language), nameof(Config.MySqlBackupEnabled), nameof(Config.MySqlBackupHours),
                            nameof(Config.MySqlBackupKeep), nameof(Config.ShareProvider),
-                           nameof(Config.WindowsPath), nameof(Config.TerminalHotkey)];
-        bool languageChanged = next.Language != _cfg.Language;
+                           nameof(Config.WindowsPath), nameof(Config.TerminalHotkey), nameof(Config.Theme),
+                           nameof(Config.CheckUpdates), nameof(Config.SkippedVersion), nameof(Config.WatchServices)];
+        bool languageChanged = next.Language != _cfg.Language || next.Theme != _cfg.Theme;
         bool affectsServices = typeof(Config).GetProperties()
             .Where(p => p.CanRead && p.CanWrite && !uiOnly.Contains(p.Name))
-            .Any(p => !Equals(p.GetValue(next), p.GetValue(_cfg)));
+            // Se compara el contenido (las listas, como SitePhp, son objetos distintos en cada copia).
+            .Any(p => System.Text.Json.JsonSerializer.Serialize(p.GetValue(next)) != System.Text.Json.JsonSerializer.Serialize(p.GetValue(_cfg)));
         var enabledBefore = string.Join(",", _services.Select(s => s.Enabled));
         var wasRunning = affectsServices ? _services.Where(s => s.IsRunning).ToList() : [];
 
@@ -553,7 +578,7 @@ public partial class MainForm : Form
 
             if (languageChanged)
             {
-                Log(L.T("Idioma cambiado. Servix se reiniciará para aplicarlo."));
+                Log(L.T("Apariencia cambiada. Servix se reiniciará para aplicarla."));
                 BeginInvoke(RestartForLanguage);
                 return;
             }
@@ -652,6 +677,7 @@ public partial class MainForm : Form
         _backupTimer.Start();
 
         InitUpdates();
+        InitWatch();
         if (_cfg.StartAllOnLaunch) await RunBusy(StartAll);
         StartAutoRunProcs();
     }
@@ -665,6 +691,7 @@ public partial class MainForm : Form
             Hide();
             if (!_trayHintShown)
             {
+                _balloonAction = null;
                 _tray.ShowBalloonTip(3000, L.T("Servix"), L.T("Sigue funcionando aquí. Clic derecho → Salir para cerrarlo."), ToolTipIcon.Info);
                 _trayHintShown = true;
             }
@@ -780,6 +807,7 @@ public partial class MainForm : Form
         _subtitle.Text = $"{php}   ·   {_cfg.WwwRoot}";
         Text = L.T("Servix");
         _tray.Text = $"Servix {L.Version}\n" + (running > 0 ? L.T($"{running} servicios activos") : L.T("Detenido"));
+        WatchServices();
     }
 
     private void RefreshSites()
@@ -789,7 +817,8 @@ public partial class MainForm : Form
             : "http://{0}" + (_cfg.ApachePort == 80 ? "" : ":" + _cfg.ApachePort);
         _sites.BeginUpdate();
         _sites.Items.Clear();
-        foreach (var s in VirtualHosts.Scan(_cfg)) _sites.Items.Add(string.Format(url, s.Host));
+        _siteList = VirtualHosts.Scan(_cfg);
+        foreach (var s in _siteList) _sites.Items.Add(string.Format(url, s.Host));
         _sites.EndUpdate();
     }
 
@@ -810,11 +839,11 @@ public partial class MainForm : Form
     /// Abre la terminal elegida (Cmder, Windows Terminal o CMD) en www,
     /// con php, mysql, composer, node, git y python en el PATH.
     /// </summary>
-    private void OpenTerminal()
+    private void OpenTerminal(string? folder = null, string? phpDir = null)
     {
-        var devPath = DevPath();
+        var devPath = DevPath(phpDir);
         var fullPath = devPath + ";" + Environment.GetEnvironmentVariable("PATH");
-        var dir = Directory.Exists(_cfg.WwwRoot) ? _cfg.WwwRoot : Paths.Home;
+        var dir = folder != null && Directory.Exists(folder) ? folder : Directory.Exists(_cfg.WwwRoot) ? _cfg.WwwRoot : Paths.Home;
 
         var cmder = Path.Combine(_cfg.BinRoot, "cmder", "Cmder.exe");
         var wt = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

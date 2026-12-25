@@ -6,20 +6,61 @@ namespace Servix;
 /// <summary>Colores, fuentes e iconos del diseño.</summary>
 public static class Theme
 {
-    public static readonly Color Bg = Color.FromArgb(244, 246, 250);
-    public static readonly Color Card = Color.White;
-    public static readonly Color Border = Color.FromArgb(227, 232, 239);
-    public static readonly Color Text = Color.FromArgb(15, 23, 42);
-    public static readonly Color Muted = Color.FromArgb(100, 116, 139);
-    public static readonly Color Subtle = Color.FromArgb(241, 245, 249);
-    public static readonly Color Primary = Color.FromArgb(37, 99, 235);
-    public static readonly Color PrimaryHover = Color.FromArgb(29, 78, 216);
-    public static readonly Color Success = Color.FromArgb(22, 163, 74);
-    public static readonly Color Danger = Color.FromArgb(220, 38, 38);
-    public static readonly Color Warn = Color.FromArgb(217, 119, 6);
-    public static readonly Color Off = Color.FromArgb(203, 213, 225);
-    public static readonly Color LogBg = Color.FromArgb(15, 23, 42);
-    public static readonly Color LogText = Color.FromArgb(203, 213, 225);
+    // Paleta: clara por defecto; Init() la cambia a oscura (antes de crear cualquier ventana).
+    public static Color Bg { get; private set; } = Color.FromArgb(244, 246, 250);
+    public static Color Card { get; private set; } = Color.White;
+    public static Color Border { get; private set; } = Color.FromArgb(227, 232, 239);
+    public static Color Text { get; private set; } = Color.FromArgb(15, 23, 42);
+    public static Color Muted { get; private set; } = Color.FromArgb(100, 116, 139);
+    public static Color Subtle { get; private set; } = Color.FromArgb(241, 245, 249);
+    public static Color Primary { get; private set; } = Color.FromArgb(37, 99, 235);
+    public static Color PrimaryHover { get; private set; } = Color.FromArgb(29, 78, 216);
+    public static Color Success { get; private set; } = Color.FromArgb(22, 163, 74);
+    public static Color Danger { get; private set; } = Color.FromArgb(220, 38, 38);
+    public static Color Warn { get; private set; } = Color.FromArgb(217, 119, 6);
+    public static Color Off { get; private set; } = Color.FromArgb(203, 213, 225);
+    public static Color LogBg { get; private set; } = Color.FromArgb(15, 23, 42);
+    public static Color LogText { get; private set; } = Color.FromArgb(203, 213, 225);
+
+    public static bool Dark { get; private set; }
+
+    /// <summary>¿Windows usa el tema oscuro para las aplicaciones?</summary>
+    public static bool WindowsIsDark()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return k?.GetValue("AppsUseLightTheme") is int light && light == 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Elige la paleta: "light", "dark" o "auto" (la de Windows). Se llama una vez al iniciar.</summary>
+    public static void Init(string? mode)
+    {
+        Dark = mode switch { "dark" => true, "light" => false, _ => WindowsIsDark() };
+        if (!Dark) return;
+        Bg = Color.FromArgb(13, 17, 26);
+        Card = Color.FromArgb(24, 30, 42);
+        Border = Color.FromArgb(44, 53, 70);
+        Text = Color.FromArgb(226, 232, 240);
+        Muted = Color.FromArgb(148, 163, 184);
+        Subtle = Color.FromArgb(33, 41, 56);
+        Primary = Color.FromArgb(59, 130, 246);
+        PrimaryHover = Color.FromArgb(96, 150, 250);
+        Success = Color.FromArgb(34, 197, 94);
+        Danger = Color.FromArgb(248, 113, 113);
+        Warn = Color.FromArgb(245, 158, 11);
+        Off = Color.FromArgb(71, 85, 105);
+        LogBg = Color.FromArgb(9, 12, 19);
+        LogText = Color.FromArgb(203, 213, 225);
+    }
+
+    /// <summary>Color suave de fondo a partir de otro (sobre blanco en el tema claro, sobre la tarjeta en el oscuro).</summary>
+    public static Color Tint(Color c, float amount) => Dark ? Mix(c, Card, Math.Min(amount, .8f)) : Mix(c, Color.White, amount);
+
+    /// <summary>Versión más legible de un color para texto (más oscura en el tema claro, más clara en el oscuro).</summary>
+    public static Color Shade(Color c, float amount) => Mix(c, Dark ? Color.White : Color.Black, amount);
 
     public static readonly Font Body = new("Segoe UI", 9.5f);
     public static readonly Font Small = new("Segoe UI", 8.5f);
@@ -42,7 +83,9 @@ public static class Theme
         GChevron = char.ConvertFromUtf32(0xE70D), GCheck = char.ConvertFromUtf32(0xE73E),
         GEdit = char.ConvertFromUtf32(0xE70F), GReload = char.ConvertFromUtf32(0xE72C),
         GMenu = char.ConvertFromUtf32(0xE700), GDownload = char.ConvertFromUtf32(0xE896),
-        GCopy = char.ConvertFromUtf32(0xE8C8), GClose = char.ConvertFromUtf32(0xE711);
+        GCopy = char.ConvertFromUtf32(0xE8C8), GClose = char.ConvertFromUtf32(0xE711),
+        GWarn = char.ConvertFromUtf32(0xE7BA), GPause = char.ConvertFromUtf32(0xE769),
+        GDelete = char.ConvertFromUtf32(0xE74D), GLog = char.ConvertFromUtf32(0xE9F9);
 
     public static GraphicsPath Round(RectangleF r, float radius)
     {
@@ -237,8 +280,8 @@ public class ModernButton : Control
         else
         {
             // Secundario: al pasar el mouse, borde azul y fondo azul muy suave.
-            fill = _down ? Theme.Mix(Theme.Primary, Color.White, .86f)
-                 : hot ? Theme.Mix(Theme.Primary, Color.White, .95f) : Theme.Card;
+            fill = _down ? Theme.Tint(Theme.Primary, .86f)
+                 : hot ? Theme.Tint(Theme.Primary, .95f) : Theme.Card;
             fore = Theme.Text;
             icon = hot ? Theme.Primary : Theme.Text;
             border = hot ? Theme.Primary : Theme.Border;
@@ -298,7 +341,7 @@ public class VersionBadge : Control
         var g = e.Graphics;
         Theme.Prepare(g, this);
         using (var path = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), (Height - 1) / 2f))
-        using (var b = new SolidBrush(Theme.Mix(Theme.Primary, Color.White, .9f)))
+        using (var b = new SolidBrush(Theme.Tint(Theme.Primary, .9f)))
             g.FillPath(b, path);
         Theme.Draw(g, Text, Font, Theme.Primary, ClientRectangle, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
@@ -331,11 +374,11 @@ public class StatusPill : Control
         var g = e.Graphics;
         Theme.Prepare(g, this);
         using (var path = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), (Height - 1) / 2f))
-        using (var b = new SolidBrush(Theme.Mix(_color, Color.White, .88f)))
+        using (var b = new SolidBrush(Theme.Tint(_color, .88f)))
             g.FillPath(b, path);
         using (var dot = new SolidBrush(_color))
             g.FillEllipse(dot, 13, Height / 2f - 4, 8, 8);
-        Theme.Draw(g, Text, Font, Theme.Mix(_color, Color.Black, .25f), new Rectangle(28, 0, Width - 32, Height));
+        Theme.Draw(g, Text, Font, Theme.Shade(_color, .25f), new Rectangle(28, 0, Width - 32, Height));
     }
 }
 
@@ -425,7 +468,7 @@ public class ServiceCard : Control
         // Tarjeta
         using (var path = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 12))
         using (var b = new SolidBrush(Theme.Card))
-        using (var p = new Pen(_running ? Theme.Mix(Theme.Success, Color.White, .6f) : Theme.Border))
+        using (var p = new Pen(_running ? Theme.Tint(Theme.Success, .6f) : Theme.Border))
         {
             g.FillPath(b, path);
             g.DrawPath(p, path);
@@ -433,7 +476,7 @@ public class ServiceCard : Control
 
         // Icono circular con inicial
         var icon = new Rectangle(16, 18, 42, 42);
-        using (var b = new SolidBrush(Theme.Mix(Accent, Color.White, .86f)))
+        using (var b = new SolidBrush(Theme.Tint(Accent, .86f)))
             g.FillEllipse(b, icon);
         using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
         using (var fb = new SolidBrush(Accent))
@@ -453,7 +496,7 @@ public class ServiceCard : Control
             bool active = a.Active();
             if (hover || active)
             {
-                var bg = hover ? Theme.Mix(Theme.Primary, Color.White, .92f) : Theme.Mix(Theme.Success, Color.White, .9f);
+                var bg = hover ? Theme.Tint(Theme.Primary, .92f) : Theme.Tint(Theme.Success, .9f);
                 using var path = Theme.Round(new RectangleF(r.X, r.Y, r.Width, r.Height), 7);
                 using var b = new SolidBrush(bg);
                 g.FillPath(b, path);
@@ -542,7 +585,7 @@ public class ModernMenuRenderer : ToolStripProfessionalRenderer
         if (!e.Item.Selected || !e.Item.Enabled) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var path = Theme.Round(new RectangleF(2, 1, e.Item.Width - 4, e.Item.Height - 2), 6);
-        using var b = new SolidBrush(Theme.Mix(Theme.Primary, Color.White, .9f));
+        using var b = new SolidBrush(Theme.Tint(Theme.Primary, .9f));
         e.Graphics.FillPath(b, path);
     }
 
@@ -637,7 +680,7 @@ public class PopupList : Control
             if (hover)
             {
                 using var path = Theme.Round(new RectangleF(row.X, row.Y + 1, row.Width, row.Height - 2), 6);
-                using var b = new SolidBrush(Theme.Mix(Theme.Primary, Color.White, .9f));
+                using var b = new SolidBrush(Theme.Tint(Theme.Primary, .9f));
                 g.FillPath(b, path);
             }
             if (en.Checked)
@@ -724,7 +767,7 @@ public class ToggleSwitch : Control
 /// <summary>Campo de texto redondeado; el borde se vuelve azul al escribir.</summary>
 public class ModernInput : Control
 {
-    public TextBox Box { get; } = new() { BorderStyle = BorderStyle.None, Font = Theme.Body, BackColor = Theme.Card };
+    public TextBox Box { get; } = new() { BorderStyle = BorderStyle.None, Font = Theme.Body, BackColor = Theme.Card, ForeColor = Theme.Text };
     public bool Numeric { get; set; }
 
     public ModernInput(int width)
@@ -832,7 +875,7 @@ public class NavItem : Control
         if (Selected || _hover)
         {
             using var path = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), 8);
-            using var b = new SolidBrush(Selected ? Theme.Mix(Theme.Primary, Color.White, .9f) : Theme.Border);
+            using var b = new SolidBrush(Selected ? Theme.Tint(Theme.Primary, .9f) : Theme.Border);
             g.FillPath(b, path);
         }
         var color = Selected ? Theme.Primary : Theme.Text;
@@ -846,16 +889,43 @@ public static class WindowStyle
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-    /// <summary>Barra de título del color del fondo (Windows 11).</summary>
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hWnd, string? app, string? id);
+
+    private static int Rgb(Color c) => c.R | c.G << 8 | c.B << 16;
+
+    /// <summary>Barra de título del color del fondo (Windows 11) y, en el tema oscuro, barras de desplazamiento oscuras.</summary>
     public static void Apply(Form f)
     {
         try
         {
-            int caption = Theme.Bg.R | Theme.Bg.G << 8 | Theme.Bg.B << 16;
-            DwmSetWindowAttribute(f.Handle, 35, ref caption, sizeof(int));
-            int border = Theme.Border.R | Theme.Border.G << 8 | Theme.Border.B << 16;
+            int dark = Theme.Dark ? 1 : 0;
+            DwmSetWindowAttribute(f.Handle, 20, ref dark, sizeof(int));     // modo oscuro (Windows 10 2004+)
+            int caption = Rgb(Theme.Bg);
+            DwmSetWindowAttribute(f.Handle, 35, ref caption, sizeof(int));  // color de la barra (Windows 11)
+            int border = Rgb(Theme.Border);
             DwmSetWindowAttribute(f.Handle, 34, ref border, sizeof(int));
+            int text = Rgb(Theme.Text);
+            DwmSetWindowAttribute(f.Handle, 36, ref text, sizeof(int));
         }
         catch { }
+        if (Theme.Dark)
+        {
+            DarkScrollbars(f);
+        }
+    }
+
+    /// <summary>Barras de desplazamiento oscuras para un control y todo lo que contiene (también lo que se agregue después).</summary>
+    public static void DarkScrollbars(Control c)
+    {
+        if (!Theme.Dark) return;
+        void Set(Control x)
+        {
+            try { SetWindowTheme(x.Handle, "DarkMode_Explorer", null); } catch { }
+        }
+        if (c.IsHandleCreated) Set(c);
+        else c.HandleCreated += (_, _) => Set(c);
+        foreach (Control child in c.Controls) DarkScrollbars(child);
+        c.ControlAdded += (_, e) => { if (e.Control != null) DarkScrollbars(e.Control); };
     }
 }

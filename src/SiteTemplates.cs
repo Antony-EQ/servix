@@ -100,8 +100,10 @@ public static class SiteTemplates
         Ensure();
     }
 
-    public static string Apache(Config c, Site s) => Render(Load(ApacheFile, ApacheDefault), c, s, nginxDir: null);
-    public static string Nginx(Config c, Site s, string nginxDir) => Render(Load(NginxFile, NginxDefault), c, s, nginxDir);
+    public static string Apache(Config c, Site s) =>
+        s.ProxyPort > 0 ? ProxySites.Apache(c, s) : Render(Load(ApacheFile, ApacheDefault), c, s, nginxDir: null);
+    public static string Nginx(Config c, Site s, string nginxDir) =>
+        s.ProxyPort > 0 ? ProxySites.Nginx(c, s) : Render(Load(NginxFile, NginxDefault), c, s, nginxDir);
 
     private static string Load(string file, string fallback)
     {

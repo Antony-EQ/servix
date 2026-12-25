@@ -53,12 +53,13 @@ public partial class MainForm
     private void Run(Func<Task> op, Service? only = null) => _ = RunBusy(op, only);
 
     /// <summary>Carpetas que se agregan al PATH de la terminal y de los comandos (php, mysql, composer, node...).</summary>
-    private string DevPath()
+    /// <param name="phpDir">PHP propio de un sitio (va primero en el PATH); null = el de Servix.</param>
+    private string DevPath(string? phpDir = null)
     {
         var extra = new List<string?>
         {
             AppContext.BaseDirectory.TrimEnd('\\'), // servix.cmd: "servix reload" en la terminal
-            _apache.PhpDir,
+            phpDir ?? _apache.PhpDir,
             _mysql.Dir == null ? null : Path.Combine(_mysql.Dir, "bin"),
             Path.Combine(_cfg.BinRoot, "composer"),
             _redis.Dir,
@@ -311,7 +312,7 @@ public partial class MainForm
                 if (session == null)
                 {
                     var port = await EnsureWebServer() ?? throw new InvalidOperationException(L.T("Enciende Apache o Nginx para compartir el sitio."));
-                    if (_apache.IsRunning)
+                    if (_apache.IsRunning && site.ProxyPort == 0)
                     {
                         // Entrada propia del sitio en Apache: la aplicación ve el dominio público y https.
                         var sharePort = Share.ReserveApachePort(site);
@@ -370,6 +371,7 @@ public partial class MainForm
         {
             m.Add(Act(L.T("Mostrar ventana"), ShowWindow));
             m.Add(Act(L.T("Abrir carpeta de Servix"), () => Proc.Open(Paths.Root)));
+            m.Add(Act(L.T("Ver registros..."), () => OpenLogs()));
             m.Add(Act(L.T("Abrir carpeta de registros"), () => OpenFile(Paths.Logs, L.T("La carpeta de registros"))));
             m.Add(Sep());
             m.Add(new ToolStripMenuItem(L.T($"Versión {L.Version}")) { Enabled = false });
@@ -404,6 +406,7 @@ public partial class MainForm
                     sh.Add(Act(L.T("Dejar de compartir todo"), () => { foreach (var a in Share.Active) Share.Stop(a.Host, Log); }));
                 }
             }));
+            m.Add(Act(L.T("Nuevo sitio para un puerto (Node, Vite...)..."), NewProxySite, idle));
             m.Add(Act(L.T("Abrir carpeta www"), () => Proc.Open(_cfg.WwwRoot)));
             m.Add(Act(L.T("Recargar sitios"), () => _ = RestartWebServers(), idle));
         }));
@@ -423,7 +426,7 @@ public partial class MainForm
         {
             m.Add(Act(L.T("Quick add (instalar versiones)..."), OpenQuickAdd, idle));
             m.Add(Sep());
-            m.Add(Act(L.T("Terminal"), OpenTerminal));
+            m.Add(Act(L.T("Terminal"), () => OpenTerminal()));
             m.Add(Act(L.T("HeidiSQL (bases de datos)"), OpenDatabase));
             var npp = Path.Combine(_cfg.BinRoot, "notepad++", "notepad++.exe");
             if (File.Exists(npp)) m.Add(Act(L.T("Notepad++"), () => Proc.Open(npp)));
@@ -578,12 +581,13 @@ public partial class MainForm
                 foreach (var (name, on) in PhpExtensions.List(_apache.PhpDir))
                     ext.Add(Act(name, () => ToggleExtension(name, !on), idle, on));
             }));
+            m.Add(Sub("Xdebug", x => { if (_apache.PhpDir is string d) FillXdebugMenu(x, d); }));
             m.Add(Sep());
             m.Add(Act(L.T("Editar php.ini"), () =>
             {
                 if (_apache.PhpDir is string d) OpenFile(Path.Combine(d, "php.ini"), "php.ini");
             }));
-            m.Add(Act(L.T("Registro de errores de PHP"), () => OpenFile(Path.Combine(Paths.Tmp, "php_errors.log"), L.T("El registro de PHP"))));
+            m.Add(Act(L.T("Registro de errores de PHP"), () => OpenLogs(Path.GetFullPath(Path.Combine(Paths.Tmp, "php_errors.log")))));
             m.Add(Act(L.T("Abrir carpeta"), () => { if (_apache.PhpDir is string d) Proc.Open(d); }));
         }));
 
@@ -660,6 +664,64 @@ public partial class MainForm
     }
 
     // ───────────────────────────── Acciones ─────────────────────────────
+    private void FillXdebugMenu(ToolStripItemCollection m, string dir, bool projects = true)
+    {
+        bool idle = !_busy;
+        var php = Versions.Number(Path.GetFileName(dir));
+        if (!Xdebug.IsInstalled(dir))
+        {
+            m.Add(Act(L.T($"Instalar Xdebug para PHP {php}"), () => _ = InstallXdebug(dir), idle));
+            return;
+        }
+        bool on = Xdebug.IsEnabled(dir);
+        m.Add(Act(L.T($"Activado (PHP {php})"), () => SetXdebug(dir, !on), idle, on));
+        if (!projects) return;
+        m.Add(Sep());
+        m.Add(Sub(L.T("Preparar VS Code en un proyecto"), p =>
+        {
+            var projects = Directory.Exists(_cfg.WwwRoot)
+                ? Directory.GetDirectories(_cfg.WwwRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToArray()
+                : [];
+            foreach (var d in projects)
+                p.Add(Act(Path.GetFileName(d), () => PrepareVsCode(d)));
+        }));
+    }
+
+    private Task InstallXdebug(string dir) => RunBusy(async () =>
+    {
+        var v = await Xdebug.InstallAsync(dir, Log);
+        Log(L.T($"Xdebug {v} instalado."));
+        Xdebug.Set(dir, true);
+        Log(L.T($"Xdebug activado: tu editor puede escuchar en el puerto {Xdebug.Port} (Menú → PHP → Xdebug → Preparar VS Code)."));
+        if (_apache.IsRunning) await _apache.RestartAsync(Log);
+        if (_nginx.IsRunning) await _nginx.RestartAsync(Log);
+    });
+
+    private void SetXdebug(string dir, bool enable)
+    {
+        try
+        {
+            Xdebug.Set(dir, enable);
+            Log(enable
+                ? L.T($"Xdebug activado: tu editor puede escuchar en el puerto {Xdebug.Port}. Mientras esté activado, PHP va más lento.")
+                : L.T("Xdebug desactivado."));
+            if (_apache.IsRunning || _nginx.IsRunning) _ = RestartWebServers();
+        }
+        catch (Exception ex) { Log(L.T("PHP: ") + ex.Message); }
+    }
+
+    private void PrepareVsCode(string project)
+    {
+        try
+        {
+            var name = Path.GetFileName(project);
+            Log(Xdebug.WriteVsCodeLaunch(project)
+                ? L.T($"{name}: se creó .vscode\\launch.json. En VS Code instala la extensión “PHP Debug”, pulsa F5 y recarga la página.")
+                : L.T($"{name}: .vscode\\launch.json ya tenía la configuración de Xdebug."));
+        }
+        catch (Exception ex) { Log(L.T("No se pudo preparar VS Code: ") + ex.Message); }
+    }
+
     private void ToggleExtension(string name, bool enable)
     {
         if (_apache.PhpDir is not string dir) return;

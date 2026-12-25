@@ -151,6 +151,18 @@ public static class Share
 
     public static string PrependFile => Path.Combine(Paths.Etc, "apache", "share-prepend.php");
 
+    /// <summary>Escribe (o actualiza) el archivo que corrige los enlaces al compartir. Devuelve su ruta con barras /.</summary>
+    public static string EnsurePrependFile()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(PrependFile)!);
+        try
+        {
+            if (!File.Exists(PrependFile) || File.ReadAllText(PrependFile) != PrependPhp) File.WriteAllText(PrependFile, PrependPhp);
+        }
+        catch (IOException) { /* en uso: se queda el que hay */ }
+        return Paths.Fwd(PrependFile);
+    }
+
     /// <summary>Reserva un puerto local para compartir el sitio por Apache (hay que reiniciar Apache después).</summary>
     public static int ReserveApachePort(Site site)
     {
@@ -164,11 +176,11 @@ public static class Share
     public static void ReleaseApachePort(string host) => ApacheShares.Remove(host);
 
     /// <summary>Bloque para httpd.conf con los sitios compartidos (vacío si no hay ninguno).</summary>
-    public static string ApacheConf()
+    /// <param name="phpHandler">Bloque de PHP propio del sitio (si usa otra versión de PHP), o null.</param>
+    public static string ApacheConf(Func<string, string?>? phpHandler = null)
     {
         if (ApacheShares.Count == 0) return "";
-        Directory.CreateDirectory(Path.GetDirectoryName(PrependFile)!);
-        File.WriteAllText(PrependFile, PrependPhp);
+        EnsurePrependFile();
         var sb = new System.Text.StringBuilder("# ── Sitios compartidos (Menú → www → Compartir) ──\n");
         foreach (var (host, (port, root)) in ApacheShares)
         {
@@ -177,6 +189,7 @@ public static class Share
             sb.Append($$"""
                 Listen 127.0.0.1:{{port}}
                 <VirtualHost 127.0.0.1:{{port}}>
+                {{phpHandler?.Invoke(host) ?? ""}}
                     DocumentRoot "{{dir}}"
                     SetEnv SERVIX_LOCAL_HOST {{host}}
                     php_value auto_prepend_file "{{Paths.Fwd(PrependFile)}}"
@@ -200,7 +213,8 @@ public static class Share
     /// </summary>
     private const string PrependPhp = """
         <?php
-        // Generado por Servix. Solo se usa cuando el sitio está compartido (Menú → www → Compartir).
+        // Generado por Servix. Solo actúa cuando el sitio está compartido (Menú → www → Compartir).
+        if (!getenv('SERVIX_LOCAL_HOST')) return;
         $__svxHost = $_SERVER['HTTP_HOST'] ?? '';
         $__svxLocal = getenv('SERVIX_LOCAL_HOST') ?: '';
         $__svxPublic = 'https://' . $__svxHost;

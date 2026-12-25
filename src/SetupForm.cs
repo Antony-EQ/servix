@@ -24,6 +24,7 @@ public sealed class SetupForm : Form
         Text = L.T($"Instalar Servix {L.Version}");
         Font = Theme.Body;
         BackColor = Theme.Card;
+        ForeColor = Theme.Text;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;

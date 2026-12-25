@@ -25,8 +25,10 @@ public class PreferencesForm : Form
     private readonly ModernInput _txtSuffix = new(220);
     private readonly ModernSelect _selTerminal = new(220);
     private readonly ModernSelect _selLanguage = new(220);
+    private readonly ModernSelect _selTheme = new(220);
     private readonly ToggleSwitch _swHotkey = new();
     private readonly ToggleSwitch _swUpdates = new();
+    private readonly ToggleSwitch _swWatch = new();
 
     // Servicios
     private readonly ModernSelect _selApache = new(220);
@@ -64,6 +66,7 @@ public class PreferencesForm : Form
         Text = L.T("Preferencias");
         Font = Theme.Body;
         BackColor = Theme.Bg;
+        ForeColor = Theme.Text;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;
@@ -75,6 +78,7 @@ public class PreferencesForm : Form
         _txtPw.Box.UseSystemPasswordChar = true;
         foreach (var t in Terminals) _selTerminal.Options.Add(t);
         foreach (var l in L.Languages) _selLanguage.Options.Add(l);
+        _selTheme.Options.AddRange([("auto", L.T("Automático (el de Windows)")), ("light", L.T("Claro")), ("dark", L.T("Oscuro"))]);
 
         BuildUi();
         LoadValues();
@@ -263,8 +267,10 @@ public class PreferencesForm : Form
             Row(L.T("Iniciar minimizado"), L.T("Solo aparece el icono junto al reloj."), _swMinimized),
             Row(L.T("Encender todos los servicios al abrir"), L.T("Apache, MySQL y Mailpit arrancan solos."), _swStartAll),
             Row(L.T("Seguir en segundo plano al cerrar"), L.T("La X oculta la ventana en lugar de salir."), _swTray),
+            Row(L.T("Vigilar servicios"), L.T("Si un servicio se cierra solo, avisa y lo vuelve a encender."), _swWatch),
             Row(L.T("Buscar actualizaciones"), L.T("Avisa cuando hay una versión nueva de Servix en GitHub."), _swUpdates),
-            Row(L.T("Idioma"), L.T("Idioma de la interfaz."), _selLanguage)));
+            Row(L.T("Idioma"), L.T("Idioma de la interfaz."), _selLanguage),
+            Row(L.T("Tema"), L.T("Claro, oscuro o el mismo que Windows. Servix se reinicia para aplicarlo."), _selTheme)));
         page.Controls.Add(Card(L.T("Carpetas"),
             Row(L.T("Proyectos (www)"), L.T("Cada carpeta se vuelve un sitio."), FolderPicker(_txtWww, L.T("Carpeta de proyectos"))),
             Row(L.T("Datos de MySQL"), L.T("Donde se guardan tus bases de datos."), FolderPicker(_txtData, L.T("Carpeta de datos de MySQL"))),
@@ -364,6 +370,7 @@ public class PreferencesForm : Form
         _swStartAll.Checked = c.StartAllOnLaunch;
         _swHotkey.Checked = c.TerminalHotkey;
         _swUpdates.Checked = c.CheckUpdates;
+        _swWatch.Checked = c.WatchServices;
         _swBackup.Checked = c.MySqlBackupEnabled;
         _numBackupHours.Text = c.MySqlBackupHours.ToString();
         _numBackupKeep.Text = c.MySqlBackupKeep.ToString();
@@ -374,6 +381,7 @@ public class PreferencesForm : Form
         _txtSuffix.Text = c.EffectiveHostPattern.Replace("{name}", L.T("{nombre}"));
         _selTerminal.SelectedKey = Terminals.Any(t => t.Key == c.Terminal) ? c.Terminal : "auto";
         _selLanguage.SelectedKey = L.Languages.Any(l => l.Code == c.Language) ? c.Language : "auto";
+        _selTheme.SelectedKey = c.Theme is "light" or "dark" ? c.Theme : "auto";
         _numApache.Text = c.ApachePort.ToString();
         _numSsl.Text = c.ApacheSslPort.ToString();
         _numMySql.Text = c.MySqlPort.ToString();
@@ -459,6 +467,7 @@ public class PreferencesForm : Form
         c.StartAllOnLaunch = _swStartAll.Checked;
         c.TerminalHotkey = _swHotkey.Checked;
         c.CheckUpdates = _swUpdates.Checked;
+        c.WatchServices = _swWatch.Checked;
         c.MySqlBackupEnabled = _swBackup.Checked;
         c.MySqlBackupHours = _numBackupHours.IntValue;
         c.MySqlBackupKeep = _numBackupKeep.IntValue;
@@ -469,6 +478,7 @@ public class PreferencesForm : Form
         c.HostPattern = pattern;
         c.Terminal = _selTerminal.SelectedKey ?? "auto";
         c.Language = _selLanguage.SelectedKey ?? "auto";
+        c.Theme = _selTheme.SelectedKey ?? "auto";
         c.ApachePort = ports[0];
         c.ApacheSslPort = ports[1];
         c.MySqlPort = ports[2];
