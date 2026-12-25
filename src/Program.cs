@@ -20,6 +20,15 @@ internal static class Program
             catch { return 1; }
         }
 
+        // Actualización lanzada desde Servix: Servix-Setup.exe --update <carpeta> --pid N
+        if (Installer.IsSetupExe && args.Length >= 2 && args[0] == "--update")
+        {
+            L.Apply("auto");
+            var i = Array.IndexOf(args, "--pid");
+            var pid = i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out var n) ? n : 0;
+            return Updater.RunUpdate(args[1], pid);
+        }
+
         if (Installer.IsSetupExe && args.Length == 0)
         {
             L.Apply("auto");
@@ -97,6 +106,27 @@ internal static class Program
             var cfg = Config.Load();
             Application.Run(new CertManagerForm(_ => { }, () => Task.CompletedTask, () => VirtualHosts.Scan(cfg).Select(s => s.Host)));
             return 0;
+        }
+
+        // Modo de prueba: busca, descarga e instala la actualización sin preguntar (lo mismo que el botón "Actualizar").
+        if (args.Length == 1 && args[0] == "--update-test")
+        {
+            L.Apply("auto");
+            var log = Path.Combine(Paths.Logs, "update-test.txt");
+            Directory.CreateDirectory(Paths.Logs);
+            void W(string m) => File.AppendAllText(log, m + Environment.NewLine);
+            try
+            {
+                var r = Updater.CheckAsync().GetAwaiter().GetResult();
+                W($"actual {L.Version}; publicada {(r == null ? "ninguna más nueva" : r.Version + " " + r.Url + " sha256=" + r.Sha256)}");
+                if (r == null) return 0;
+                var file = Updater.DownloadAsync(r, p => { if (p % 25 == 0) W($"{p}%"); }).GetAwaiter().GetResult();
+                W("descargado y verificado: " + file);
+                Updater.Launch(file);
+                W("instalador lanzado");
+                return 0;
+            }
+            catch (Exception ex) { W("error: " + ex.Message); return 1; }
         }
 
         // Modo de prueba: abre solo la ventana de Quick add.

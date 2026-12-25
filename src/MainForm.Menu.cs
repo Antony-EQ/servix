@@ -626,6 +626,7 @@ public partial class MainForm
         bool anyOn = _services.Any(s => s.IsRunning);
         items.Add(Act(anyOn ? L.T("Detener todo") : L.T("Iniciar todo"), () => _ = ToggleAll(), idle));
         items.Add(Act(L.T("Preferencias..."), () => { ShowWindow(); _ = OpenPreferences(); }, idle));
+        items.Add(Act(L.T("Buscar actualizaciones"), () => { ShowWindow(); _ = CheckUpdates(manual: true); }));
         items.Add(Act(L.T("Salir"), () => _ = ExitApp()));
     }
 

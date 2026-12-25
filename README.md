@@ -31,6 +31,7 @@
 - **Terminal** (Cmder, Windows Terminal o CMD) con todas las herramientas en el PATH, y atajo global **Ctrl + tecla a la izquierda del 1**.
 - **Comandos:** `servix reload`, `servix start|stop|restart [servicio]`, `servix status`.
 - **Agregar Servix al PATH de Windows**, inicio con Windows, servicios en paralelo, interfaz en **español e inglés**.
+- **Se actualiza solo:** avisa cuando hay una versión nueva y la instala con un clic, sin apagar tus servicios.
 - **Importar desde Laragon:** copia programas, proyectos y bases de datos de una instalación existente sin modificarla.
 
 ## Instalación

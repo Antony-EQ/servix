@@ -181,6 +181,7 @@ public partial class MainForm : Form
             mainMenu.Show(menuBtn, new Point(0, menuBtn.Height + 4));
         };
         right.Controls.AddRange([_pill, menuBtn, prefs]);
+        _headerRight = right;
 
         header.Controls.Add(logo, 0, 0);
         header.Controls.Add(titles, 1, 0);
@@ -647,9 +648,10 @@ public partial class MainForm : Form
         RefreshSites();
         RefreshStatus();
         _timer.Start();
-        _backupTimer.Tick += (_, _) => CheckBackup();
+        _backupTimer.Tick += (_, _) => { CheckBackup(); MaybeCheckUpdates(); };
         _backupTimer.Start();
 
+        InitUpdates();
         if (_cfg.StartAllOnLaunch) await RunBusy(StartAll);
         StartAutoRunProcs();
     }
@@ -675,13 +677,19 @@ public partial class MainForm : Form
     /// <summary>Cierra la ventana y abre una instancia nueva; los servicios siguen funcionando.</summary>
     private void RestartForLanguage()
     {
+        CloseKeepingServices();
+        System.Diagnostics.Process.Start(Environment.ProcessPath!, "--restart");
+    }
+
+    /// <summary>Cierra Servix sin apagar los servicios (para reiniciarlo o actualizarlo).</summary>
+    private void CloseKeepingServices()
+    {
         Share.StopAll();
         Procfile.StopAll();
         _exiting = true;
         _timer.Stop();
         _tray.Visible = false;
         _tray.Dispose();
-        System.Diagnostics.Process.Start(Environment.ProcessPath!, "--restart");
         Application.Exit();
     }
 

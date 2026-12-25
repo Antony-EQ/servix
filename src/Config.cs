@@ -70,6 +70,10 @@ public class Config
     public bool CloseToTray { get; set; } = true;
     public bool StartWithWindows { get; set; }
     public bool StartMinimized { get; set; }
+    /// <summary>Al abrirse (y una vez al día), Servix consulta en GitHub si hay una versión nueva.</summary>
+    public bool CheckUpdates { get; set; } = true;
+    /// <summary>Versión que el usuario decidió omitir (no se vuelve a avisar de ella).</summary>
+    public string? SkippedVersion { get; set; }
     /// <summary>auto | cmder | wt | cmd</summary>
     public string Terminal { get; set; } = "auto";
     /// <summary>Ctrl + (tecla a la izquierda del 1) abre, trae o esconde la terminal desde cualquier programa.</summary>

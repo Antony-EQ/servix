@@ -173,12 +173,16 @@ public static class Share
         foreach (var (host, (port, root)) in ApacheShares)
         {
             var dir = Paths.Fwd(root);
+            var hostRx = System.Text.RegularExpressions.Regex.Escape(host);
             sb.Append($$"""
                 Listen 127.0.0.1:{{port}}
                 <VirtualHost 127.0.0.1:{{port}}>
                     DocumentRoot "{{dir}}"
                     SetEnv SERVIX_LOCAL_HOST {{host}}
                     php_value auto_prepend_file "{{Paths.Fwd(PrependFile)}}"
+                    Header always edit Location "^https?://{{hostRx}}(:\d+)?$" "/"
+                    Header always edit Location "^https?://{{hostRx}}(:\d+)?/" "/"
+                    Header always edit* Link "<https?://{{hostRx}}(:\d+)?/" "</"
                     <Directory "{{dir}}">
                         AllowOverride All
                         Require all granted
@@ -211,14 +215,38 @@ public static class Share
                 return str_contains($msg, 'WP_HOME') || str_contains($msg, 'WP_SITEURL');
             }, E_WARNING);
         }
+        // WordPress y Polylang comparan la dirección pedida con la "oficial" guardada en la base de datos (con el
+        // dominio local) y redirigen si no coinciden. Como aquí el dominio local se cambia por el público, esa
+        // redirección apuntaría a la misma página una y otra vez. Se desactiva solo en las visitas compartidas.
+        // (WordPress acepta filtros registrados así antes de cargarse.) Prioridad máxima: se ejecutan los últimos,
+        // porque algunos plugins (Polylang) vuelven a poner una dirección aunque un filtro anterior devolviera false.
+        foreach (['redirect_canonical', 'pll_check_canonical_url'] as $__svxHook) {
+            $GLOBALS['wp_filter'][$__svxHook][PHP_INT_MAX][] = ['function' => '__return_false', 'accepted_args' => 1];
+        }
         if ($__svxLocal !== '' && $__svxHost !== '') {
-            ob_start(function ($out) use ($__svxLocal, $__svxHost, $__svxPublic) {
+            $__svxFix = function ($text) use ($__svxLocal, $__svxHost, $__svxPublic) {
                 return str_replace(
                     ['https://' . $__svxLocal, 'http://' . $__svxLocal, 'https:\/\/' . $__svxLocal, 'http:\/\/' . $__svxLocal,
                      'https%3A%2F%2F' . $__svxLocal, 'http%3A%2F%2F' . $__svxLocal, '//' . $__svxLocal],
                     [$__svxPublic, $__svxPublic, 'https:\/\/' . $__svxHost, 'https:\/\/' . $__svxHost,
                      'https%3A%2F%2F' . $__svxHost, 'https%3A%2F%2F' . $__svxHost, '//' . $__svxHost],
-                    $out);
+                    $text);
+            };
+            // Contenido de la página (enlaces, estilos, imágenes...).
+            ob_start($__svxFix);
+            // Cabeceras: redirecciones (p. ej. cambiar de idioma con Polylang) y enlaces de la API.
+            header_register_callback(function () use ($__svxFix) {
+                $groups = [];
+                foreach (headers_list() as $h) {
+                    $name = strtolower(trim(strstr($h, ':', true)));
+                    if (in_array($name, ['location', 'link', 'refresh', 'content-location'], true)) $groups[$name][] = $h;
+                }
+                foreach ($groups as $name => $lines) {
+                    $fixed = array_map($__svxFix, $lines);
+                    if ($fixed === $lines) continue;
+                    header_remove($name);                       // se quitan todas las de ese nombre...
+                    foreach ($fixed as $line) header($line, false); // ...y se vuelven a poner corregidas (el 301/302 se conserva)
+                }
             });
         }
         """;

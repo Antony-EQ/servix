@@ -26,6 +26,7 @@ public class PreferencesForm : Form
     private readonly ModernSelect _selTerminal = new(220);
     private readonly ModernSelect _selLanguage = new(220);
     private readonly ToggleSwitch _swHotkey = new();
+    private readonly ToggleSwitch _swUpdates = new();
 
     // Servicios
     private readonly ModernSelect _selApache = new(220);
@@ -262,6 +263,7 @@ public class PreferencesForm : Form
             Row(L.T("Iniciar minimizado"), L.T("Solo aparece el icono junto al reloj."), _swMinimized),
             Row(L.T("Encender todos los servicios al abrir"), L.T("Apache, MySQL y Mailpit arrancan solos."), _swStartAll),
             Row(L.T("Seguir en segundo plano al cerrar"), L.T("La X oculta la ventana en lugar de salir."), _swTray),
+            Row(L.T("Buscar actualizaciones"), L.T("Avisa cuando hay una versión nueva de Servix en GitHub."), _swUpdates),
             Row(L.T("Idioma"), L.T("Idioma de la interfaz."), _selLanguage)));
         page.Controls.Add(Card(L.T("Carpetas"),
             Row(L.T("Proyectos (www)"), L.T("Cada carpeta se vuelve un sitio."), FolderPicker(_txtWww, L.T("Carpeta de proyectos"))),
@@ -361,6 +363,7 @@ public class PreferencesForm : Form
         _swMinimized.Checked = c.StartMinimized;
         _swStartAll.Checked = c.StartAllOnLaunch;
         _swHotkey.Checked = c.TerminalHotkey;
+        _swUpdates.Checked = c.CheckUpdates;
         _swBackup.Checked = c.MySqlBackupEnabled;
         _numBackupHours.Text = c.MySqlBackupHours.ToString();
         _numBackupKeep.Text = c.MySqlBackupKeep.ToString();
@@ -455,6 +458,7 @@ public class PreferencesForm : Form
         c.StartMinimized = _swMinimized.Checked;
         c.StartAllOnLaunch = _swStartAll.Checked;
         c.TerminalHotkey = _swHotkey.Checked;
+        c.CheckUpdates = _swUpdates.Checked;
         c.MySqlBackupEnabled = _swBackup.Checked;
         c.MySqlBackupHours = _numBackupHours.IntValue;
         c.MySqlBackupKeep = _numBackupKeep.IntValue;

@@ -23,7 +23,8 @@ public static class Installer
         return k?.GetValue("InstallLocation") as string;
     }
 
-    public sealed record Options(string Folder, bool DesktopShortcut, bool StartMenu, bool StartWithWindows, bool VcRedist, bool Essentials);
+    public sealed record Options(string Folder, bool DesktopShortcut, bool StartMenu, bool StartWithWindows, bool VcRedist, bool Essentials,
+        bool Register = true);
 
     /// <summary>¿Hace falta instalar los runtimes de Visual C++ (los usan Apache y PHP)?</summary>
     public static bool NeedsVcRedist()
@@ -75,6 +76,7 @@ public static class Installer
             File.WriteAllText(json, node.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
 
+        if (o.Register)
         using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
         {
             k.SetValue("DisplayName", "Servix");
