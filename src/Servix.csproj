@@ -9,7 +9,7 @@
     <AssemblyName>Servix</AssemblyName>
     <RootNamespace>Servix</RootNamespace>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
-    <Version>0.5.0</Version>
+    <Version>0.5.1</Version>
     <ApplicationIcon>servix.ico</ApplicationIcon>
     <!-- La interfaz se construye en cÃ³digo, no con el diseÃ±ador de WinForms -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
