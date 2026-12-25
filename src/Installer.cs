@@ -58,6 +58,10 @@ public static class Installer
         Directory.CreateDirectory(app);
         foreach (var d in new[] { "bin", "www", "data", "etc", "logs", "tmp" }) Directory.CreateDirectory(Path.Combine(o.Folder, d));
         await Task.Run(() => File.Copy(Environment.ProcessPath!, exe, overwrite: true));
+        // Instalación silenciosa con --essentials (winget): lo básico se descarga al abrir Servix por primera vez,
+        // igual que con el instalador visual. Solo si bin está vacío (en una actualización ya está todo).
+        if (o.Essentials && !Directory.EnumerateFileSystemEntries(Path.Combine(o.Folder, "bin")).Any())
+            File.WriteAllText(Path.Combine(app, ".first-run"), "");
         // Restos de una versión anterior que no usaba .NET incluido.
         foreach (var old in new[] { "Servix.dll", "Servix.deps.json", "Servix.runtimeconfig.json", "Servix.pdb", "QRCoder.dll" })
             try { File.Delete(Path.Combine(app, old)); } catch { /* en uso */ }

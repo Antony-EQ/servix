@@ -180,7 +180,7 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        FirstRun = args.Contains("--first-run");
+        FirstRun = args.Contains("--first-run") || ConsumeFirstRunMarker();
         Application.Run(new MainForm(startHidden: args.Contains("--minimized")));
         return 0;
     }
@@ -204,5 +204,15 @@ internal static class Program
                 : L.T($"Servix se desinstaló. Tus proyectos y bases de datos siguen en {Paths.Root}."),
             L.T("Desinstalar Servix"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
+    }
+
+    /// <summary>La instalación silenciosa con --essentials deja esta marca: al abrir Servix por primera vez se descarga lo básico.</summary>
+    internal static string FirstRunMarker => Path.Combine(AppContext.BaseDirectory, ".first-run");
+
+    private static bool ConsumeFirstRunMarker()
+    {
+        if (!File.Exists(FirstRunMarker)) return false;
+        try { File.Delete(FirstRunMarker); } catch { }
+        return true;
     }
 }

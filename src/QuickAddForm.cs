@@ -250,10 +250,7 @@ public sealed class QuickAddForm : Form
         private PkgVersion? Selected => _versions.FirstOrDefault(v => v.Url == _select.SelectedKey);
 
         /// <summary>Versión recomendada para instalar sola: estable (no x.y.0 recién salida) y LTS si la hay.</summary>
-        public PkgVersion? Recommended() =>
-            _versions.FirstOrDefault(v => v.Label.Contains("LTS"))
-            ?? _versions.FirstOrDefault(v => !v.Label.TrimEnd().EndsWith(".0"))
-            ?? _versions.FirstOrDefault();
+        public PkgVersion? Recommended() => QuickAdd.Recommended(_versions);
 
         public async Task LoadAsync()
         {

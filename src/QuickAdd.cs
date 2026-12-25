@@ -39,6 +39,9 @@ public sealed class Package
 
 public static class QuickAdd
 {
+    /// <summary>Lo básico que se descarga en el primer arranque.</summary>
+    public static readonly string[] Essentials = ["apache", "php", "mysql", "mailpit", "composer"];
+
     private static readonly HttpClient Http = CreateClient();
 
     private static HttpClient CreateClient()
@@ -491,6 +494,31 @@ public static class QuickAdd
     }
 
     /// <summary>Descarga e instala una versión. Devuelve la carpeta instalada.</summary>
+    /// <summary>Versión que se instala por defecto: la LTS si la hay; si no, la última que no sea una x.0 recién salida.</summary>
+    public static PkgVersion? Recommended(IReadOnlyList<PkgVersion> versions) =>
+        versions.FirstOrDefault(v => v.Label.Contains("LTS"))
+        ?? versions.FirstOrDefault(v => !v.Label.TrimEnd().EndsWith(".0"))
+        ?? versions.FirstOrDefault();
+
+    /// <summary>Instala la versión recomendada de un paquete (sin ventana: "servix add"). Devuelve false si falló.</summary>
+    public static async Task<bool> InstallRecommended(Package p, Config c, Action<string> log)
+    {
+        if (p.Replaces && p.Installed(c).Length > 0) { log(L.T($"{p.Name} ya está instalado.")); return true; }
+        var v = Recommended(await p.Fetch());
+        if (v == null) { log(L.T($"{p.Name}: no se encontró ninguna versión para descargar.")); return false; }
+        if (p.IsInstalled(c, v)) { log(L.T($"{v.Label} ya está instalado.")); return true; }
+        try
+        {
+            await Install(p, v, c, log, new Progress<(long, long?)>(), CancellationToken.None);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log(L.T($"{v.Label}: no se pudo instalar: {ex.Message}"));
+            return false;
+        }
+    }
+
     public static async Task<string> Install(Package p, PkgVersion v, Config c, Action<string> log,
         IProgress<(long Done, long? Total)> progress, CancellationToken ct)
     {

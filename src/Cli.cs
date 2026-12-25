@@ -9,7 +9,7 @@ namespace Servix;
 /// </summary>
 public sealed class CommandRunner(Config cfg, IReadOnlyList<Service> services, Action<string> log)
 {
-    public static readonly string[] Verbs = ["reload", "start", "stop", "restart", "status", "help"];
+    public static readonly string[] Verbs = ["reload", "start", "stop", "restart", "status", "add", "help"];
 
     public static bool IsReadOnly(string[] args) => args.Length == 0 || args[0].ToLowerInvariant() is "status" or "help";
 
@@ -76,6 +76,25 @@ public sealed class CommandRunner(Config cfg, IReadOnlyList<Service> services, A
                 await ServiceGroup.StopAsync(list, log);
                 return list.Any(s => s.IsRunning) ? 1 : 0;
             }
+            case "add":
+            {
+                // Instala programas con Quick add sin abrir la ventana: servix add apache php mysql
+                var ids = args.Skip(1).Select(a => a.ToLowerInvariant()).ToList();
+                if (ids is ["basics" or "basico" or "básico"]) ids = [.. QuickAdd.Essentials];
+                if (ids.Count == 0)
+                {
+                    log(L.T($"Uso: servix add <paquete> [...]  (o: servix add basics). Paquetes: {string.Join(", ", QuickAdd.Catalog.Select(p => p.Id))}"));
+                    return 1;
+                }
+                bool ok = true;
+                foreach (var id in ids)
+                {
+                    var pkg = QuickAdd.Catalog.FirstOrDefault(p => p.Id == id);
+                    if (pkg == null) { log(L.T($"Paquete desconocido: {id}.")); ok = false; continue; }
+                    ok &= await QuickAdd.InstallRecommended(pkg, cfg, log);
+                }
+                return ok ? 0 : 1;
+            }
             case "status":
             {
                 foreach (var s in services.Where(s => s.Enabled))
@@ -127,6 +146,7 @@ public static class Cli
             stop [service]    Stops one service or all
             restart [service] Restarts one service or all
             status            Shows the services and sites
+            add <package...>  Installs programs with Quick add (add basics = Apache, PHP, MySQL, Mailpit, Composer)
 
           Services: apache, mysql, mailpit, nginx, redis, memcached, mariadb, postgres, mongo, all
           """
@@ -139,6 +159,7 @@ public static class Cli
             stop [servicio]   Apaga un servicio o todos (all)
             restart [serv.]   Reinicia un servicio o todos
             status            Muestra el estado de los servicios y los sitios
+            add <paquete...>  Instala programas con Quick add (add basics = Apache, PHP, MySQL, Mailpit, Composer)
 
           Servicios: apache, mysql, mailpit, nginx, redis, memcached, mariadb, postgres, mongo, all
           """;

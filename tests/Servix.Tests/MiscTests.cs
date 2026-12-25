@@ -148,14 +148,14 @@ public class SchedulerTests
     }
 
     [Fact]
-    public void Ejecuta_el_comando_en_su_carpeta_y_guarda_la_salida()
+    public async Task Ejecuta_el_comando_en_su_carpeta_y_guarda_la_salida()
     {
         using var www = new TempWww();
         var dir = www.Folder("proyecto");
         var t = new ScheduledTask { Name = "prueba-" + Guid.NewGuid().ToString("N")[..6], Command = "cd & echo hola & exit /b 3", Folder = dir };
         try
         {
-            var code = Scheduler.RunAsync(www.Config, t, "").GetAwaiter().GetResult();
+            var code = await Scheduler.RunAsync(www.Config, t, "");
             Assert.Equal(3, code);
             Assert.Equal(3, Scheduler.Last(t.Name)?.Code);
             var log = File.ReadAllText(Scheduler.LogFile(t.Name));

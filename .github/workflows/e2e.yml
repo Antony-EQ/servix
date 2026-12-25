@@ -1,0 +1,102 @@
+# Prueba de principio a fin en un Windows recién creado (sin nada de Servix):
+# instalación silenciosa (como winget), descarga de lo básico, un sitio PHP con MySQL, comprobación y desinstalación.
+# Se ejecuta al subir una etiqueta vX.Y.Z, cada semana (por si cambia algo en las descargas oficiales) y a mano.
+name: e2e
+
+on:
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Generar el instalador
+        run: ./build-release.ps1
+
+      - name: Instalación silenciosa
+        run: |
+          $setup = Get-ChildItem dist\Servix-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '--install', '--location', 'C:\Servix', '--startmenu', '--essentials' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "El instalador terminó con $($p.ExitCode)" }
+          if (-not (Test-Path C:\Servix\app\Servix.exe)) { throw 'No se instaló Servix.exe' }
+          if (-not (Test-Path C:\Servix\app\.first-run)) { throw 'Falta la marca para descargar lo básico al abrir' }
+          $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Servix'
+          if ($key.InstallLocation -ne 'C:\Servix' -or -not $key.QuietUninstallString) { throw 'Entrada de desinstalación incompleta' }
+          "Instalado: $($key.DisplayName) $($key.DisplayVersion)"
+
+      - name: Descargar lo básico (servix add basics)
+        run: |
+          function Servix([string[]]$a) {
+            $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList $a -Wait -PassThru -NoNewWindow `
+                 -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
+            Get-Content "$env:RUNNER_TEMP\out.txt", "$env:RUNNER_TEMP\err.txt" | Where-Object { $_ -notmatch '^\d+%$' }
+            if ($p.ExitCode -ne 0) { throw "servix $a terminó con $($p.ExitCode)" }
+          }
+          Servix add, basics
+          Get-ChildItem C:\Servix\bin | ForEach-Object { "{0,-10} {1}" -f $_.Name, ((Get-ChildItem $_.FullName -Directory).Name -join ', ') }
+
+      - name: Crear un sitio y encender los servicios
+        run: |
+          New-Item -ItemType Directory C:\Servix\www\demo | Out-Null
+          Set-Content C:\Servix\www\demo\index.php @'
+          <?php
+          $db = new mysqli('127.0.0.1', 'root', '', '', 3306);
+          echo 'servix-ok php=' . PHP_VERSION . ' mysql=' . $db->server_info;
+          '@
+          $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList 'start', 'all' -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\start.txt"
+          Get-Content "$env:RUNNER_TEMP\start.txt"
+          if ($p.ExitCode -ne 0) { throw "servix start all terminó con $($p.ExitCode)" }
+
+      - name: Comprobar los sitios
+        run: |
+          $local = (Invoke-WebRequest http://localhost/ -UseBasicParsing).StatusCode
+          "localhost: $local"
+          $demo = (Invoke-WebRequest http://demo.test/ -UseBasicParsing).Content
+          "demo.test: $demo"
+          if ($demo -notmatch '^servix-ok php=\d') { throw 'demo.test no respondió como se esperaba' }
+          $mail = (Invoke-WebRequest http://localhost:8025/ -UseBasicParsing).StatusCode
+          "Mailpit: $mail"
+
+      - name: Validar la configuración (--check)
+        run: |
+          $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList '--check' -Wait -PassThru
+          Get-Content C:\Servix\logs\check.txt
+          if ($p.ExitCode -ne 0) { throw '--check encontró problemas' }
+
+      - name: Apagar y desinstalar
+        run: |
+          Start-Process C:\Servix\app\Servix.exe -ArgumentList 'stop', 'all' -Wait -NoNewWindow
+          Start-Process C:\Servix\app\Servix.exe -ArgumentList '--uninstall', '--quiet' -Wait
+          Start-Sleep 5
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Servix') { throw 'Quedó la entrada de desinstalación' }
+          if (Test-Path C:\Servix\app) { throw 'Quedó la carpeta app' }
+          if (-not (Test-Path C:\Servix\www\demo\index.php)) { throw 'La desinstalación borró los proyectos' }
+          'Desinstalado (los proyectos se conservan)'
+
+      - name: Guardar los registros si algo falló
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: servix-logs
+          path: |
+            C:\Servix\logs
+            C:\Servix\etc\apache
+            C:\Servix\etc\nginx
+          if-no-files-found: ignore

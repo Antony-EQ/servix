@@ -658,7 +658,7 @@ public partial class MainForm : Form
         CmderSetup.Ensure(_cfg, Log);
         StartCommandServer();
         EnableDrop(this);
-        if (Program.FirstRun) BeginInvoke(() => OpenQuickAdd(["apache", "php", "mysql", "mailpit", "composer"]));
+        if (Program.FirstRun) BeginInvoke(() => OpenQuickAdd(QuickAdd.Essentials));
         ApplyHotkey();
 
         Log($"Servix {L.Version}");
