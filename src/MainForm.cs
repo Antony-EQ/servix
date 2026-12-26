@@ -421,6 +421,7 @@ public partial class MainForm : Form
         var reload = new ModernButton(L.T("Recargar sitios"), Theme.GRefresh);
         reload.Click += async (_, _) => await RunBusy(async () =>
         {
+            HostsFile.ForgetDeclined();
             if (_apache.IsRunning) await _apache.RestartAsync(Log);
             else Log(L.T("Sitios recargados (se aplicarán al iniciar Apache)."));
         }, _apache);

@@ -9,7 +9,7 @@ namespace Servix;
 /// </summary>
 public sealed class CommandRunner(Config cfg, IReadOnlyList<Service> services, Action<string> log)
 {
-    public static readonly string[] Verbs = ["reload", "start", "stop", "restart", "status", "add", "help"];
+    public static readonly string[] Verbs = ["reload", "start", "stop", "restart", "status", "add", "export", "import", "help"];
 
     public static bool IsReadOnly(string[] args) => args.Length == 0 || args[0].ToLowerInvariant() is "status" or "help";
 
@@ -30,6 +30,19 @@ public sealed class CommandRunner(Config cfg, IReadOnlyList<Service> services, A
     {
         if (s.IsRunning) await s.StopAsync(log);
         await s.StartAsync(log);
+    }
+
+    /// <summary>PATH con las herramientas de Servix (PHP, MySQL, Composer, Node, Git) para instalar dependencias.</summary>
+    private string ToolsPath()
+    {
+        var apache = services.OfType<ApacheService>().FirstOrDefault();
+        var mysql = services.OfType<MySqlService>().FirstOrDefault();
+        var dirs = new[]
+        {
+            apache?.PhpDir, mysql?.Dir == null ? null : Path.Combine(mysql.Dir, "bin"), Path.Combine(cfg.BinRoot, "composer"),
+            Versions.Resolve(cfg.BinRoot, "nodejs", cfg.NodeVersion), Path.Combine(cfg.BinRoot, "git", "cmd"),
+        };
+        return string.Join(";", dirs.Where(d => d != null && Directory.Exists(d)));
     }
 
     public async Task<int> Execute(string[] args)
@@ -95,6 +108,37 @@ public sealed class CommandRunner(Config cfg, IReadOnlyList<Service> services, A
                 }
                 return ok ? 0 : 1;
             }
+            case "export":
+            {
+                // servix export <sitio> <archivo.zip>: archivos y base de datos de MySQL.
+                if (args.Length < 3) { log(L.T("Uso: servix export <sitio> <archivo.zip>")); return 1; }
+                var name = args[1].ToLowerInvariant();
+                var site = VirtualHosts.Scan(cfg).FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+                                                                     || s.Host.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (site == null) { log(L.T($"No hay ningún sitio llamado {args[1]}.")); return 1; }
+                var php = PhpPools.Chosen(cfg, site) is string d ? Path.GetFileName(d) : null;
+                await SiteArchive.ExportAsync(cfg, services.OfType<MySqlService>().First(), site, php, Path.GetFullPath(args[2]), log);
+                return 0;
+            }
+            case "import":
+            {
+                // servix import <archivo.zip> [nombre]: crea el sitio en www con su base de datos.
+                if (args.Length < 2) { log(L.T("Uso: servix import <archivo.zip> [nombre]")); return 1; }
+                var zip = Path.GetFullPath(args[1]);
+                var manifest = SiteArchive.ReadManifest(zip);
+                var name = args.Length > 2 ? args[2] : manifest.Name;
+                if (PromptForm.ValidName(name) is string bad) { log(bad); return 1; }
+                if (Directory.Exists(ProjectCreator.DirFor(cfg, name)) || cfg.ProxySites.ContainsKey(name))
+                {
+                    log(L.T($"Ya hay un sitio llamado {name}: indica otro nombre (servix import <archivo.zip> <nombre>)."));
+                    return 1;
+                }
+                await SiteArchive.ImportAsync(cfg, services.OfType<MySqlService>().First(), zip, name, ToolsPath(), log);
+                // Apache necesita reiniciarse para servir el sitio nuevo.
+                foreach (var web in services.Where(s => s is ApacheService or NginxService && s.IsRunning)) await Restart(web);
+                await HostsFile.Pending;
+                return 0;
+            }
             case "status":
             {
                 foreach (var s in services.Where(s => s.Enabled))
@@ -147,6 +191,8 @@ public static class Cli
             restart [service] Restarts one service or all
             status            Shows the services and sites
             add <package...>  Installs programs with Quick add (add basics = Apache, PHP, MySQL, Mailpit, Composer)
+            export <site> <file.zip>     Exports a site (files and MySQL database)
+            import <file.zip> [name]     Imports an exported site
 
           Services: apache, mysql, mailpit, nginx, redis, memcached, mariadb, postgres, mongo, all
           """
@@ -160,6 +206,8 @@ public static class Cli
             restart [serv.]   Reinicia un servicio o todos
             status            Muestra el estado de los servicios y los sitios
             add <paquete...>  Instala programas con Quick add (add basics = Apache, PHP, MySQL, Mailpit, Composer)
+            export <sitio> <archivo.zip>   Exporta un sitio (archivos y base de datos de MySQL)
+            import <archivo.zip> [nombre]  Importa un sitio exportado
 
           Servicios: apache, mysql, mailpit, nginx, redis, memcached, mariadb, postgres, mongo, all
           """;
@@ -211,7 +259,9 @@ public static class Cli
             new MariaDbService(cfg), new PostgresService(cfg), new MongoService(cfg),
         ];
         var runner = new CommandRunner(cfg, services, Console.WriteLine);
-        return Task.Run(() => runner.Execute(args)).GetAwaiter().GetResult();
+        var code = Task.Run(() => runner.Execute(args)).GetAwaiter().GetResult();
+        HostsFile.Pending.GetAwaiter().GetResult(); // el proceso termina aquí: que no quede a medias
+        return code;
     }
 
     /// <summary>Crea servix.cmd junto al ejecutable: así la terminal espera a que termine el comando.</summary>

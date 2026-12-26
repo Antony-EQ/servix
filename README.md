@@ -31,6 +31,7 @@
 - **Visor de registros** en vivo (Apache, PHP, MySQL, Nginx…), con filtro, "solo errores" y vaciar.
 - **Crear proyectos.** PHP en blanco, WordPress (con su base de datos y `wp-config.php`), Laravel, Symfony, CodeIgniter, CakePHP, Drupal o tus propias plantillas (`etc\quickapp.conf`).
 - **Proyectos desde Git.** *Crear proyecto → Desde un repositorio Git*: lo clona en `www`, instala sus dependencias (Composer y npm) y, si es Laravel, prepara el `.env` con el MySQL y el Mailpit de Servix y genera la clave.
+- **Exportar e importar sitios.** Clic derecho → *Exportar sitio*: un `.zip` con los archivos y la base de datos (sin `node_modules` ni `vendor`). En otra PC, *www → Importar sitio* (o arrastra el `.zip` a la ventana): crea la base de datos, ajusta `wp-config.php` o `.env`, cambia la dirección de WordPress en toda la base de datos (respetando los datos serializados) y reinstala las dependencias.
 - **Abrir los sitios en el móvil.** Clic derecho sobre un sitio → *Abrir en el móvil*: código QR con `http://192.168.x.x:puerto` para cualquier equipo de tu Wi‑Fi (WordPress incluido, con sus enlaces corregidos).
 - **Tareas programadas.** *Menú → Servix → Tareas programadas*: comandos que se ejecutan cada N minutos, con registro de su salida. Para Laravel basta con clic derecho → *Programador de Laravel*.
 - **Correo de prueba.** `mail()` de PHP llega a Mailpit automáticamente.
@@ -117,7 +118,7 @@ Servix es un proyecto independiente y **no está afiliado** a Laragon ni a ningu
 <a id="english"></a>
 ## English
 
-**Servix** is a local development environment for Windows: Apache, Nginx, PHP, MySQL, MariaDB, PostgreSQL, MongoDB, Node.js, Python, Ruby, Go and more, with automatic `.test` sites, one-click SSL, a PHP version per site, Node/Vite sites on `.test`, service watchdog, dark mode, one-click Xdebug, a live log viewer, projects from Git, scheduled tasks, opening sites on your phone (QR), a version installer (Quick add), project templates, Mailpit, site sharing (Cloudflare Tunnel/ngrok), MySQL/MariaDB/PostgreSQL backups, a Procfile, CLI commands (`servix reload`, `servix status`…) and an English/Spanish interface. Everything lives in one portable folder.
+**Servix** is a local development environment for Windows: Apache, Nginx, PHP, MySQL, MariaDB, PostgreSQL, MongoDB, Node.js, Python, Ruby, Go and more, with automatic `.test` sites, one-click SSL, a PHP version per site, Node/Vite sites on `.test`, service watchdog, dark mode, one-click Xdebug, a live log viewer, projects from Git, site export/import (files + database), scheduled tasks, opening sites on your phone (QR), a version installer (Quick add), project templates, Mailpit, site sharing (Cloudflare Tunnel/ngrok), MySQL/MariaDB/PostgreSQL backups, a Procfile, CLI commands (`servix reload`, `servix status`…) and an English/Spanish interface. Everything lives in one portable folder.
 
 **Install:** download `Servix-Setup-x.y.z.exe` from [Releases](../../releases/latest), run it, keep *“Download the basics on first launch”* checked, then click **Start all**. No .NET installation required.
 

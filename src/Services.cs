@@ -92,7 +92,7 @@ public class ApacheService(Config cfg) : Service(cfg)
 
         if (EnsurePhpIni() is string iniMsg) log(iniMsg);
         Sites = VirtualHosts.Scan(Cfg);
-        HostsFile.Ensure(Sites.Select(s => s.Host).ToList(), log);
+        _ = HostsFile.EnsureInBackground(Sites.Select(s => s.Host).ToList(), log); // no retrasa el arranque
         if (Cfg.SslEnabled && !Ssl.IsTrusted())
             log(L.T("SSL: el certificado Servix no está instalado como confiable; el navegador mostrará una advertencia."));
 

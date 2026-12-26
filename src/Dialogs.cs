@@ -30,14 +30,17 @@ public class PromptForm : Form
         {
             Text = message, AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(344, 0), Location = new Point(28, 48),
         };
-        _input.Location = new Point(28, 92);
+        // El resto se coloca según la altura del mensaje (puede ocupar varias líneas).
+        var extra = Math.Max(0, msg.GetPreferredSize(new Size(344, 0)).Height - 34);
+        ClientSize = new Size(400, 200 + extra);
+        _input.Location = new Point(28, 92 + extra);
         _input.Text = initial;
-        _error.Location = new Point(28, 132);
+        _error.Location = new Point(28, 132 + extra);
 
         var ok = new ModernButton(L.T("Aceptar"), Theme.GCheck, primary: true) { Height = 36 };
         var cancel = new ModernButton(L.T("Cancelar"), "") { Height = 36 };
-        ok.Location = new Point(ClientSize.Width - 28 - ok.Width, 150);
-        cancel.Location = new Point(ok.Left - 8 - cancel.Width, 150);
+        ok.Location = new Point(ClientSize.Width - 28 - ok.Width, 150 + extra);
+        cancel.Location = new Point(ok.Left - 8 - cancel.Width, 150 + extra);
         ok.Click += (_, _) => Accept();
         cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
         _input.Box.KeyDown += (_, e) =>

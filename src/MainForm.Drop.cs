@@ -23,6 +23,8 @@ public partial class MainForm
     {
         var zips = DroppedArchives(e);
         if (zips.Length == 0 || _busy) return;
+        // Un sitio exportado con Servix se importa (en vez de instalarse como programa).
+        if (zips.FirstOrDefault(IsExportedSite) is string site) { BeginInvoke(() => ImportSite(site)); return; }
         bool any = false;
         await RunBusy(async () =>
         {
@@ -30,5 +32,15 @@ public partial class MainForm
                 if (await ZipDrop.InstallAsync(_cfg, zip, Log) != null) any = true;
         });
         if (any) RefreshCardInfo();
+    }
+
+    private static bool IsExportedSite(string zip)
+    {
+        try
+        {
+            using var a = System.IO.Compression.ZipFile.OpenRead(zip);
+            return a.GetEntry(SiteArchive.ManifestFile) != null;
+        }
+        catch { return false; }
     }
 }

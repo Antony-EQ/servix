@@ -84,6 +84,32 @@ public static class GitProjects
         }
         log(L.T("Git: repositorio clonado."));
 
+        await InstallDependencies(c, dir, path, log);
+
+        // Laravel: .env con la base de datos de Servix y su clave.
+        if (File.Exists(Path.Combine(dir, "artisan")) && File.Exists(Path.Combine(dir, ".env.example")) && !File.Exists(Path.Combine(dir, ".env")))
+        {
+            var url2 = $"{(c.SslEnabled ? "https" : "http")}://{c.SiteHost(name)}";
+            File.WriteAllText(Path.Combine(dir, ".env"), LaravelEnv(File.ReadAllText(Path.Combine(dir, ".env.example")), c, name, url2));
+            log(L.T($"Laravel: .env creado (base de datos {name} en MySQL)."));
+            var database = await ensureDatabase();
+            if (File.Exists(Path.Combine(dir, "vendor", "autoload.php")))
+            {
+                await RunAsync("cmd.exe", "/d /c php artisan key:generate --no-ansi", dir, path, log, "artisan");
+                // Sin las tablas (sesiones, caché...) Laravel da error 500 al abrirlo: se crean en la base de datos nueva.
+                if (database && await RunAsync("cmd.exe", "/d /c php artisan migrate --force --no-ansi", dir, path, log, "artisan") == 0)
+                    log(L.T("Laravel: tablas creadas (php artisan migrate)."));
+                else if (database)
+                    log(L.T("Laravel: ejecuta \"php artisan migrate\" en la terminal del proyecto para crear las tablas."));
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Instala las dependencias del proyecto si tiene composer.json (Composer) o package.json (npm).</summary>
+    /// <param name="path">PATH completo con las herramientas de Servix.</param>
+    public static async Task InstallDependencies(Config c, string dir, string path, Action<string> log)
+    {
         // Dependencias de PHP.
         if (File.Exists(Path.Combine(dir, "composer.json")))
         {
@@ -104,18 +130,6 @@ public static class GitProjects
             var code = await RunAsync("cmd.exe", "/d /c npm install --no-fund --no-audit", dir, path, log, "npm");
             log(code == 0 ? L.T("npm: dependencias instaladas.") : L.T("npm terminó con errores (¿está instalado Node.js? Quick add → Node.js)."));
         }
-
-        // Laravel: .env con la base de datos de Servix y su clave.
-        if (File.Exists(Path.Combine(dir, "artisan")) && File.Exists(Path.Combine(dir, ".env.example")) && !File.Exists(Path.Combine(dir, ".env")))
-        {
-            var url2 = $"{(c.SslEnabled ? "https" : "http")}://{c.SiteHost(name)}";
-            File.WriteAllText(Path.Combine(dir, ".env"), LaravelEnv(File.ReadAllText(Path.Combine(dir, ".env.example")), c, name, url2));
-            log(L.T($"Laravel: .env creado (base de datos {name} en MySQL)."));
-            if (await ensureDatabase()) log(L.T("Laravel: ejecuta \"php artisan migrate\" en la terminal del proyecto para crear las tablas."));
-            if (File.Exists(Path.Combine(dir, "vendor", "autoload.php")))
-                await RunAsync("cmd.exe", "/d /c php artisan key:generate --no-ansi", dir, path, log, "artisan");
-        }
-        return true;
     }
 
     /// <summary>Ajusta el .env de Laravel: MySQL de Servix, base de datos con el nombre del proyecto y APP_URL.</summary>

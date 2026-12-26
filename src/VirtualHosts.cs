@@ -133,17 +133,71 @@ public static class HostsFile
         return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    /// <summary>Actualiza hosts si hace falta; pide permiso de administrador (UAC) solo cuando cambia algo.</summary>
-    public static void Ensure(IReadOnlyCollection<string> hosts, Action<string> log)
+    // ── En segundo plano ──
+    // Antes, Apache esperaba a que se respondiera el aviso de Windows (UAC): si nadie lo aceptaba, quedaba apagado
+    // unos 2 minutos y se volvía a preguntar en cada arranque. Ahora el servicio arranca enseguida, el permiso se
+    // pide aparte y, si se rechaza, no se vuelve a pedir hasta que cambien los sitios o se pulse "Recargar sitios".
+    private static readonly object Gate = new();
+    private static Task _pending = Task.CompletedTask;
+    private static string DeclinedFile => Path.Combine(Paths.Root, "data", "hosts-declined.txt");
+    private static string Key(IEnumerable<string> hosts) => string.Join(" ", hosts.Select(h => h.ToLowerInvariant()).Order());
+
+    /// <summary>La actualización de hosts en curso (para esperarla antes de abrir el navegador o salir).</summary>
+    public static Task Pending { get { lock (Gate) return _pending; } }
+
+    /// <summary>Actualiza hosts sin bloquear al que llama. Las peticiones se atienden de una en una.</summary>
+    public static Task EnsureInBackground(IReadOnlyCollection<string> hosts, Action<string> log)
     {
-        if (IsUpToDate(hosts)) return;
+        var list = hosts.ToList();
+        lock (Gate) return _pending = _pending.ContinueWith(_ => EnsureRemembering(list, log), TaskScheduler.Default);
+    }
+
+    /// <summary>Olvida un rechazo anterior: la próxima vez se vuelve a pedir el permiso.</summary>
+    public static void ForgetDeclined()
+    {
+        try { File.Delete(DeclinedFile); } catch { }
+    }
+
+    private static void EnsureRemembering(List<string> hosts, Action<string> log)
+    {
+        try
+        {
+            if (IsUpToDate(hosts)) return;
+            var key = Key(hosts);
+            if (File.Exists(DeclinedFile) && File.ReadAllText(DeclinedFile).Trim() == key) return; // ya se rechazó
+            if (Ensure(hosts, log)) { ForgetDeclined(); return; }
+            Directory.CreateDirectory(Path.GetDirectoryName(DeclinedFile)!);
+            File.WriteAllText(DeclinedFile, key);
+            log(L.T("Los sitios nuevos no abrirán en el navegador hasta agregarlos al archivo hosts. No se volverá a pedir; para intentarlo de nuevo pulsa \"Recargar sitios\"."));
+        }
+        catch (Exception ex) { log(L.T("No se pudo actualizar el archivo hosts: ") + ex.Message); }
+    }
+
+    /// <summary>¿El archivo hosts ya tiene este dominio?</summary>
+    public static bool Resolves(string host)
+    {
+        try
+        {
+            return File.ReadLines(FilePath).Select(l => l.Split('#')[0].Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+                .Any(parts => parts.Length > 1 && parts.Skip(1).Any(p => p.Equals(host, StringComparison.OrdinalIgnoreCase)));
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Actualiza hosts si hace falta; pide permiso de administrador (UAC) solo cuando cambia algo.</summary>
+    /// <returns>false si se canceló el permiso o no se pudo escribir.</returns>
+    public static bool Ensure(IReadOnlyCollection<string> hosts, Action<string> log)
+    {
+        if (IsUpToDate(hosts)) return true;
 
         if (IsAdmin())
         {
             WriteBlock(hosts);
             log(L.T("Archivo hosts actualizado."));
-            return;
+            return true;
         }
+
+        log(L.T("Windows pedirá permiso de administrador para agregar los dominios .test al archivo hosts."));
 
         var tmp = Path.Combine(Path.GetTempPath(), "servix-hosts.txt");
         File.WriteAllLines(tmp, hosts);
@@ -157,10 +211,12 @@ public static class HostsFile
             using var p = System.Diagnostics.Process.Start(psi)!;
             p.WaitForExit();
             log(p.ExitCode == 0 ? L.T("Archivo hosts actualizado.") : L.T("No se pudo actualizar el archivo hosts."));
+            return p.ExitCode == 0;
         }
         catch (System.ComponentModel.Win32Exception)
         {
             log(L.T("Permiso cancelado: los dominios .test nuevos no se agregaron al archivo hosts."));
+            return false;
         }
         finally
         {

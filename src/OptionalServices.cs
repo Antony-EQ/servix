@@ -33,7 +33,7 @@ public class NginxService(Config cfg) : Service(cfg)
             }
 
         var sites = VirtualHosts.Scan(Cfg);
-        HostsFile.Ensure(sites.Select(s => s.Host).ToList(), log);
+        _ = HostsFile.EnsureInBackground(sites.Select(s => s.Host).ToList(), log);
         var test = TestConfig(log);
         if (test.Code != 0) { log(L.T("Nginx: error en la configuración:\r\n") + test.Output); return; }
 

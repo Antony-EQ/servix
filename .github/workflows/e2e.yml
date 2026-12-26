@@ -93,6 +93,42 @@ jobs:
           $mail = (Invoke-WebRequest http://localhost:8025/ -UseBasicParsing).StatusCode
           "Mailpit: $mail"
 
+      - name: Exportar e importar un sitio
+        run: |
+          # Un sitio con wp-config.php y una base de datos que guarda su propia dirección (como WordPress).
+          $mysql = (Get-ChildItem C:\Servix\bin\mysql -Directory | Select-Object -First 1).FullName + '\bin\mysql.exe'
+          & $mysql -u root -h 127.0.0.1 -e "CREATE DATABASE tienda; CREATE TABLE tienda.notas (id INT PRIMARY KEY, url TEXT); INSERT INTO tienda.notas VALUES (1, 'http://tienda.test/producto');"
+          New-Item -ItemType Directory C:\Servix\www\tienda | Out-Null
+          Set-Content C:\Servix\www\tienda\wp-config.php @'
+          <?php
+          define( 'DB_NAME', 'tienda' );
+          define( 'DB_USER', 'root' );
+          define( 'DB_PASSWORD', '' );
+          define( 'DB_HOST', '127.0.0.1:3306' );
+          '@
+          Set-Content C:\Servix\www\tienda\index.php @'
+          <?php
+          require __DIR__ . '/wp-config.php';
+          $db = new mysqli('127.0.0.1', DB_USER, DB_PASSWORD, DB_NAME, 3306);
+          echo 'db=' . DB_NAME . ' url=' . $db->query('SELECT url FROM notas')->fetch_row()[0];
+          '@
+          function Servix([string[]]$a) {
+            # WaitForExit: import reinicia Apache, que sigue encendido después.
+            $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList $a -PassThru -NoNewWindow `
+                 -RedirectStandardOutput "$env:RUNNER_TEMP\cmd.txt" -RedirectStandardError "$env:RUNNER_TEMP\cmd-err.txt"
+            $null = $p.Handle
+            if (-not $p.WaitForExit(300000)) { throw "servix $a no terminó en 5 minutos" }
+            Get-Content "$env:RUNNER_TEMP\cmd.txt", "$env:RUNNER_TEMP\cmd-err.txt"
+            if ($p.ExitCode -ne 0) { throw "servix $a terminó con $($p.ExitCode)" }
+          }
+          Servix export, tienda, "$env:RUNNER_TEMP\tienda.zip"
+          Servix import, "$env:RUNNER_TEMP\tienda.zip", tienda2
+          $copia = (Invoke-WebRequest http://tienda2.test:8081/ -UseBasicParsing).Content
+          "tienda2.test: $copia"
+          if ($copia -ne 'db=tienda_2 url=http://tienda2.test/producto') { throw 'La copia importada no usa su base de datos o su dirección' }
+          $original = (Invoke-WebRequest http://demo.test:8081/ -UseBasicParsing).Content
+          if ($original -notmatch '^servix-ok') { throw 'Tras importar, el sitio original dejó de responder' }
+
       - name: Validar la configuración (--check)
         run: |
           $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList '--check' -Wait -PassThru

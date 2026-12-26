@@ -277,3 +277,98 @@ public class PhpIniTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+public class SiteArchiveTests
+{
+    [Fact]
+    public void No_exporta_dependencias_que_se_pueden_reinstalar()
+    {
+        using var www = new TempWww();
+        var app = www.Folder("app", "composer.json", "package.json");
+        var plain = www.Folder("plano");
+
+        Assert.True(SiteArchive.Skip(@"node_modules\vite\index.js", app));
+        Assert.True(SiteArchive.Skip(@"vendor\autoload.php", app));
+        Assert.False(SiteArchive.Skip(@"src\vendor\lib.php", app));     // solo en la raíz
+        Assert.False(SiteArchive.Skip(@"vendor\lib.php", plain));       // sin composer.json, vendor es del proyecto
+        Assert.False(SiteArchive.Skip(@"wp-content\uploads\foto.jpg", app));
+    }
+
+    [Fact]
+    public void Detecta_la_base_de_datos_del_proyecto()
+    {
+        using var www = new TempWww();
+        var wp = www.Folder("blog");
+        File.WriteAllText(Path.Combine(wp, "wp-config.php"), "<?php\ndefine( 'DB_NAME', 'mi_blog' );\n");
+        var lara = www.Folder("tienda");
+        File.WriteAllText(Path.Combine(lara, ".env"), "APP_NAME=Tienda\nDB_CONNECTION=mysql\nDB_DATABASE=\"tienda_db\"\n");
+        var lite = www.Folder("lite");
+        File.WriteAllText(Path.Combine(lite, ".env"), "DB_CONNECTION=sqlite\nDB_DATABASE=database.sqlite\n");
+        var other = www.Folder("mi-app");
+
+        Assert.Equal("mi_blog", SiteArchive.DetectDatabase(wp, "blog", _ => false));
+        Assert.Equal("tienda_db", SiteArchive.DetectDatabase(lara, "tienda", _ => false));
+        Assert.Null(SiteArchive.DetectDatabase(lite, "lite", _ => false));
+        Assert.Equal("mi_app", SiteArchive.DetectDatabase(other, "mi-app", n => n == "mi_app"));
+        Assert.Null(SiteArchive.DetectDatabase(other, "mi-app", _ => false));
+    }
+
+    [Fact]
+    public void Ajusta_wp_config_a_esta_pc()
+    {
+        var text = "<?php\ndefine( 'DB_NAME', 'prod' );\ndefine('DB_USER', \"admin\");\ndefine( 'DB_PASSWORD', 'x' );\ndefine( 'DB_HOST', 'db.server.com' );\n$table_prefix = 'wpx_';\n";
+        var result = SiteArchive.WordPressConfig(text, "blog_2", "se'cret", 3307);
+
+        Assert.Contains("define( 'DB_NAME', 'blog_2' )", result);
+        Assert.Contains("define( 'DB_USER', 'root' )", result);
+        Assert.Contains("define( 'DB_PASSWORD', 'se\\'cret' )", result);
+        Assert.Contains("define( 'DB_HOST', '127.0.0.1:3307' )", result);
+        Assert.Equal("wpx_", SiteArchive.TablePrefix(result));
+        Assert.Equal("wp_", SiteArchive.TablePrefix("<?php"));
+    }
+
+    [Fact]
+    public void Cambia_la_direccion_fijada_en_wp_config()
+    {
+        var text = "<?php\ndefine( 'DB_NAME', 'x' );\ndefine( 'WP_HOME', 'http://viejo.test' ); // comentario\ndefine('WP_SITEURL','http://viejo.test');\n";
+        var result = SiteArchive.WordPressConfig(text, "x", "", 3306, "https://nuevo.test");
+
+        Assert.Contains("define( 'WP_HOME', 'https://nuevo.test' ); // comentario", result);
+        Assert.Contains("define( 'WP_SITEURL', 'https://nuevo.test' )", result);
+        // Si wp-config.php no la fija, no se añade.
+        Assert.DoesNotContain("WP_HOME", SiteArchive.WordPressConfig("<?php\ndefine( 'DB_NAME', 'x' );", "x", "", 3306, "https://nuevo.test"));
+    }
+
+    [Fact]
+    public void El_reemplazo_de_dominio_respeta_los_datos_serializados()
+    {
+        // Se ejecutan las funciones del script con el PHP de Servix (si hay alguno instalado en esta PC).
+        var php = new[] { @"D:\Servix\bin\php", Path.Combine(Paths.Root, "bin", "php") }.Where(Directory.Exists)
+            .SelectMany(Directory.GetDirectories).Select(d => Path.Combine(d, "php.exe")).FirstOrDefault(File.Exists);
+        if (php == null) return;
+        var functions = SiteArchive.SearchReplacePhp;
+        functions = functions[functions.IndexOf("function svx_replace")..functions.IndexOf("$changed = 0;")];
+        var script = Path.Combine(Path.GetTempPath(), "servix-sr-" + Guid.NewGuid().ToString("N")[..8] + ".php");
+        File.WriteAllText(script, "<?php\n" + functions + """
+            $pairs = ['http://viejo.test' => 'https://nuevo-largo.test', 'http:\/\/viejo.test' => 'https:\/\/nuevo-largo.test', 'viejo.test' => 'nuevo-largo.test'];
+            $data = serialize(['url' => 'http://viejo.test/a', 'n' => 5, 'sub' => ['x' => 'correo@viejo.test'], 'json' => '{"u":"http:\/\/viejo.test"}']);
+            $out = svx_replace($data, $pairs);
+            $u = unserialize($out);
+            echo $u['url'], '|', $u['sub']['x'], '|', $u['json'], '|', $u['n'], '|', svx_replace('texto http://viejo.test', $pairs);
+            """);
+        try
+        {
+            var (code, output) = Proc.Run(php, $"-n \"{script}\"");
+            Assert.Equal(0, code);
+            Assert.Equal("https://nuevo-largo.test/a|correo@nuevo-largo.test|{\"u\":\"https:\\/\\/nuevo-largo.test\"}|5|texto https://nuevo-largo.test", output.Trim());
+        }
+        finally { File.Delete(script); }
+    }
+
+    [Fact]
+    public void Elige_un_nombre_libre_para_la_base_de_datos()
+    {
+        Assert.Equal("blog", SiteArchive.FreeDatabaseName("blog", _ => false));
+        Assert.Equal("blog_3", SiteArchive.FreeDatabaseName("blog", n => n is "blog" or "blog_2"));
+    }
+}

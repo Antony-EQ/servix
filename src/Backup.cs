@@ -33,14 +33,14 @@ public sealed class DbBackup
 
     // ───────────── Motores ─────────────
 
-    private static string MySqlAuth(string password, int port) =>
+    internal static string MySqlAuth(string password, int port) =>
         $"-u root{(string.IsNullOrEmpty(password) ? "" : $" --password=\"{password}\"")} -h 127.0.0.1 -P {port}";
 
     /// <summary>
     /// Ejecuta un cliente y devuelve solo su salida normal: los avisos van aparte (MySQL avisa de la contraseña
     /// en la línea de comandos y MariaDB 11+ del inicio de sesión sin contraseña) y no deben leerse como datos.
     /// </summary>
-    private static (int Code, string Output, string Errors) Query(string exe, string args, IDictionary<string, string>? env = null)
+    internal static (int Code, string Output, string Errors) Query(string exe, string args, IDictionary<string, string>? env = null)
     {
         var psi = new ProcessStartInfo(exe, args)
         {
@@ -207,7 +207,7 @@ public sealed class DbBackup
     }
 
     /// <summary>Ejecuta un .sql pasándolo por la entrada estándar del cliente (admite rutas con espacios).</summary>
-    private static (int Code, string Output) Import(string client, string args, string sqlFile, IDictionary<string, string>? env = null)
+    internal static (int Code, string Output) Import(string client, string args, string sqlFile, IDictionary<string, string>? env = null)
     {
         var psi = new ProcessStartInfo(client, args)
         {

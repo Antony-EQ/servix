@@ -74,6 +74,67 @@ public partial class MainForm
         AddShareItems(m, site, idle);
     }
 
+    private void ExportSite(Site site)
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Title = L.T($"Exportar {site.Host}"),
+            FileName = $"{site.Name}-{DateTime.Now:yyyy-MM-dd}.zip",
+            Filter = L.T("Sitio de Servix (*.zip)|*.zip"),
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        var php = PhpPools.Chosen(_cfg, site) is string d ? Path.GetFileName(d) : null;
+        var file = dlg.FileName;
+        Run(async () =>
+        {
+            try
+            {
+                await SiteArchive.ExportAsync(_cfg, _mysql, site, php, file, Log);
+                BeginInvoke(() => Proc.Run("explorer.exe", $"/select,\"{file}\"", 5000));
+            }
+            catch (Exception ex) { Log(L.T("No se pudo exportar el sitio: ") + ex.Message); }
+        });
+    }
+
+    /// <summary>Importa un sitio exportado con Servix (desde el menú o arrastrando el .zip a la ventana).</summary>
+    private void ImportSite(string? zip = null)
+    {
+        if (zip == null)
+        {
+            using var dlg = new OpenFileDialog
+            {
+                Title = L.T("Importar sitio"), Filter = L.T("Sitio de Servix (*.zip)|*.zip"),
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            zip = dlg.FileName;
+        }
+        SiteManifest manifest;
+        try { manifest = SiteArchive.ReadManifest(zip); }
+        catch (Exception ex) { Log(ex.Message); return; }
+
+        bool Taken(string v) => Directory.Exists(ProjectCreator.DirFor(_cfg, v)) || _cfg.ProxySites.ContainsKey(v);
+        var suggested = manifest.Name;
+        for (int i = 2; Taken(suggested); i++) suggested = $"{manifest.Name}-{i}";
+        var name = PromptForm.Ask(this, L.T("Importar sitio"),
+            L.T($"{manifest.Host}, exportado el {manifest.Exported:g}{(manifest.Database != null ? L.T($" (con la base de datos '{manifest.Database}')") : "")}.") + "\n\n" +
+            L.T($"Nombre de la carpeta (el sitio será http://{_cfg.SiteHost(L.T("nombre"))}):"), suggested,
+            v => PromptForm.ValidName(v) ?? (Taken(v) ? L.T("Ya hay un sitio con ese nombre.") : null));
+        if (name == null) return;
+        var url = $"{(_cfg.SslEnabled ? "https" : "http")}://{_cfg.SiteHost(name)}";
+        var devPath = DevPath();
+        Run(async () =>
+        {
+            try
+            {
+                await SiteArchive.ImportAsync(_cfg, _mysql, zip, name, devPath, Log);
+                BeginInvoke(() => _ = FinishProject(url));
+            }
+            catch (Exception ex) { Log(L.T("No se pudo importar el sitio: ") + ex.Message); }
+        });
+    }
+
     /// <summary>Abre el sitio en la red local y muestra el QR para el móvil.</summary>
     private async Task OpenOnPhone(Site site)
     {
@@ -185,6 +246,7 @@ public partial class MainForm
             m.Add(Act(L.T("Copiar enlace público"), () => { try { Clipboard.SetText(publicUrl); } catch { } }));
         m.Add(Act(Lan.Port(_cfg, site) != null ? L.T("Abrir en el móvil (activo)...") : L.T("Abrir en el móvil..."),
             () => _ = OpenOnPhone(site), idle));
+        m.Add(Act(L.T("Exportar sitio (archivos y base de datos)..."), () => ExportSite(site), idle));
         m.Add(Act(L.T("Personalizar configuración de Apache"), () =>
         {
             bool custom = SiteTemplates.IsCustom(true, site.Host);
@@ -207,7 +269,7 @@ public partial class MainForm
     private void NewProxySite()
     {
         var name = PromptForm.Ask(this, L.T("Nuevo sitio para un puerto"),
-            L.T($"Nombre del sitio (quedará como {_cfg.SiteHost("nombre")}):"), "", v =>
+            L.T($"Nombre del sitio (quedará como {_cfg.SiteHost(L.T("nombre"))}):"), "", v =>
             {
                 var n = v.Trim().ToLowerInvariant();
                 if (!System.Text.RegularExpressions.Regex.IsMatch(n, "^[a-z0-9][a-z0-9-]*$")) return L.T("Usa solo letras, números y guiones.");

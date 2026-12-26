@@ -428,8 +428,9 @@ public partial class MainForm
                 }
             }));
             m.Add(Act(L.T("Nuevo sitio para un puerto (Node, Vite...)..."), NewProxySite, idle));
+            m.Add(Act(L.T("Importar sitio..."), () => ImportSite(), idle));
             m.Add(Act(L.T("Abrir carpeta www"), () => Proc.Open(_cfg.WwwRoot)));
-            m.Add(Act(L.T("Recargar sitios"), () => _ = RestartWebServers(), idle));
+            m.Add(Act(L.T("Recargar sitios"), () => { HostsFile.ForgetDeclined(); _ = RestartWebServers(); }, idle));
         }));
 
         items.Add(Sub(L.T("Crear proyecto"), m =>
@@ -829,7 +830,7 @@ public partial class MainForm
             validate: GitProjects.ValidateUrl);
         if (repo == null) return;
         var name = PromptForm.Ask(this, L.T("Proyecto desde Git"),
-            L.T($"Nombre de la carpeta (el sitio será http://{_cfg.SiteHost("nombre")}):"), GitProjects.SuggestName(repo),
+            L.T($"Nombre de la carpeta (el sitio será http://{_cfg.SiteHost(L.T("nombre"))}):"), GitProjects.SuggestName(repo),
             v => PromptForm.ValidName(v)
                  ?? (Directory.Exists(ProjectCreator.DirFor(_cfg, v)) ? L.T("Ya existe una carpeta con ese nombre en www.") : null));
         if (name == null) return;
@@ -847,9 +848,15 @@ public partial class MainForm
 
     private async Task FinishProject(string url, string path = "/")
     {
+        // Se llama al final de la tarea que creó el proyecto, que aún figura como en curso: sin esperar,
+        // RestartWebServers se descartaba y el dominio nuevo no llegaba al archivo hosts.
+        while (_busy) await Task.Delay(100);
         RefreshSites();
         if (_apache.IsRunning || _nginx.IsRunning) await RestartWebServers();
         else Log(L.T("Enciende Apache para abrir el proyecto."));
-        if (_apache.IsRunning) Proc.Open(url + path);
+        await HostsFile.Pending; // el dominio nuevo tiene que estar en hosts antes de abrirlo
+        var host = new Uri(url).Host;
+        if (!HostsFile.Resolves(host)) Log(L.T($"{host} no está en el archivo hosts: no se abre el navegador."));
+        else if (_apache.IsRunning || _nginx.IsRunning) Proc.Open(url + path);
     }
 }
