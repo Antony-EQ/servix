@@ -109,10 +109,17 @@ public class PostgresService(Config cfg) : Service(cfg)
             if (init.Code != 0) { log(L.T("PostgreSQL: no se pudo inicializar:\r\n") + init.Output); return; }
         }
         Directory.CreateDirectory(Paths.Logs);
-        // Se lanza postgres.exe directamente (como mysqld): pg_ctl dejaría la salida colgada del proceso que lo llama.
-        Proc.StartHidden(Bin("postgres.exe"),
-            $"-D \"{DataDir}\" -p {Port} -c listen_addresses=127.0.0.1 -c logging_collector=on " +
-            $"-c log_directory=\"{Paths.Fwd(Paths.Logs)}\" -c log_filename=postgresql.log");
+        var options = $"-p {Port} -c listen_addresses=127.0.0.1";
+        if (Proc.IsElevated())
+            // postgres.exe se niega a correr como administrador; pg_ctl lo lanza con permisos reducidos.
+            // StartHidden no hereda la salida, así que pg_ctl no deja colgado al que lo llama.
+            Proc.StartHidden(Bin("pg_ctl.exe"),
+                $"start -D \"{DataDir}\" -l \"{Path.Combine(Paths.Logs, "postgresql.log")}\" -o \"{options}\"");
+        else
+            // Se lanza postgres.exe directamente (como mysqld): pg_ctl dejaría la salida colgada del proceso que lo llama.
+            Proc.StartHidden(Bin("postgres.exe"),
+                $"-D \"{DataDir}\" {options} -c logging_collector=on " +
+                $"-c log_directory=\"{Paths.Fwd(Paths.Logs)}\" -c log_filename=postgresql.log");
         if (await Net.WaitAsync(Port, true, 30000))
             log(L.T($"PostgreSQL {Version} iniciado en el puerto {Port} (usuario postgres)."));
         else

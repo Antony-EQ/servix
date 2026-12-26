@@ -72,6 +72,13 @@ public static class Net
 
 public static class Proc
 {
+    /// <summary>¿Servix corre como administrador (elevado)? PostgreSQL, por ejemplo, no arranca así sin pg_ctl.</summary>
+    public static bool IsElevated()
+    {
+        using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
     /// <summary>Nombre del programa que escucha en un puerto TCP (o null si no se sabe).</summary>
     public static string? PortOwner(int port)
     {
