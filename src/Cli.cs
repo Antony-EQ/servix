@@ -32,6 +32,9 @@ public sealed class CommandRunner(Config cfg, IReadOnlyList<Service> services, A
         await s.StartAsync(log);
     }
 
+    private SiteDbServices Dbs() =>
+        new(services.OfType<MySqlService>().First(), services.OfType<MariaDbService>().First(), services.OfType<PostgresService>().First());
+
     /// <summary>PATH con las herramientas de Servix (PHP, MySQL, Composer, Node, Git) para instalar dependencias.</summary>
     private string ToolsPath()
     {
@@ -117,13 +120,15 @@ public sealed class CommandRunner(Config cfg, IReadOnlyList<Service> services, A
                                                                      || s.Host.Equals(name, StringComparison.OrdinalIgnoreCase));
                 if (site == null) { log(L.T($"No hay ningún sitio llamado {args[1]}.")); return 1; }
                 var php = PhpPools.Chosen(cfg, site) is string d ? Path.GetFileName(d) : null;
-                await SiteArchive.ExportAsync(cfg, services.OfType<MySqlService>().First(), site, php, Path.GetFullPath(args[2]), log);
+                await SiteArchive.ExportAsync(cfg, Dbs(), site, php, Path.GetFullPath(args[2]), log);
                 return 0;
             }
             case "import":
             {
-                // servix import <archivo.zip> [nombre]: crea el sitio en www con su base de datos.
-                if (args.Length < 2) { log(L.T("Uso: servix import <archivo.zip> [nombre]")); return 1; }
+                // servix import <archivo.zip> [nombre] [--tasks]: crea el sitio en www con su base de datos.
+                var enableTasks = args.Any(a => a.Equals("--tasks", StringComparison.OrdinalIgnoreCase));
+                args = args.Where(a => !a.Equals("--tasks", StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (args.Length < 2) { log(L.T("Uso: servix import <archivo.zip> [nombre] [--tasks]")); return 1; }
                 var zip = Path.GetFullPath(args[1]);
                 var manifest = SiteArchive.ReadManifest(zip);
                 var name = args.Length > 2 ? args[2] : manifest.Name;
@@ -133,7 +138,7 @@ public sealed class CommandRunner(Config cfg, IReadOnlyList<Service> services, A
                     log(L.T($"Ya hay un sitio llamado {name}: indica otro nombre (servix import <archivo.zip> <nombre>)."));
                     return 1;
                 }
-                await SiteArchive.ImportAsync(cfg, services.OfType<MySqlService>().First(), zip, name, ToolsPath(), log);
+                await SiteArchive.ImportAsync(cfg, Dbs(), zip, name, ToolsPath(), log, enableTasks);
                 // Apache necesita reiniciarse para servir el sitio nuevo.
                 foreach (var web in services.Where(s => s is ApacheService or NginxService && s.IsRunning)) await Restart(web);
                 await HostsFile.Pending;
@@ -192,7 +197,7 @@ public static class Cli
             status            Shows the services and sites
             add <package...>  Installs programs with Quick add (add basics = Apache, PHP, MySQL, Mailpit, Composer)
             export <site> <file.zip>     Exports a site (files and MySQL database)
-            import <file.zip> [name]     Imports an exported site
+            import <file.zip> [name] [--tasks]  Imports an exported site (--tasks: enables its tasks)
 
           Services: apache, mysql, mailpit, nginx, redis, memcached, mariadb, postgres, mongo, all
           """
@@ -207,7 +212,7 @@ public static class Cli
             status            Muestra el estado de los servicios y los sitios
             add <paquete...>  Instala programas con Quick add (add basics = Apache, PHP, MySQL, Mailpit, Composer)
             export <sitio> <archivo.zip>   Exporta un sitio (archivos y base de datos de MySQL)
-            import <archivo.zip> [nombre]  Importa un sitio exportado
+            import <archivo.zip> [nombre] [--tasks]  Importa un sitio exportado (--tasks: activa sus tareas)
 
           Servicios: apache, mysql, mailpit, nginx, redis, memcached, mariadb, postgres, mongo, all
           """;

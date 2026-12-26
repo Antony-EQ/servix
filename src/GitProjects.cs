@@ -133,17 +133,19 @@ public static class GitProjects
     }
 
     /// <summary>Ajusta el .env de Laravel: MySQL de Servix, base de datos con el nombre del proyecto y APP_URL.</summary>
-    public static string LaravelEnv(string example, Config c, string db, string appUrl)
+    /// <param name="connection">DB_CONNECTION (mysql, mariadb, pgsql). Sin indicar: el MySQL de Servix.</param>
+    public static string LaravelEnv(string example, Config c, string db, string appUrl,
+        string connection = "mysql", int? port = null, string user = "root", string? password = null)
     {
         var values = new Dictionary<string, string>
         {
             ["APP_URL"] = appUrl,
-            ["DB_CONNECTION"] = "mysql",
+            ["DB_CONNECTION"] = connection,
             ["DB_HOST"] = "127.0.0.1",
-            ["DB_PORT"] = c.MySqlPort.ToString(),
+            ["DB_PORT"] = (port ?? c.MySqlPort).ToString(),
             ["DB_DATABASE"] = db,
-            ["DB_USERNAME"] = "root",
-            ["DB_PASSWORD"] = c.MySqlRootPassword,
+            ["DB_USERNAME"] = user,
+            ["DB_PASSWORD"] = password ?? c.MySqlRootPassword,
             ["MAIL_MAILER"] = "smtp",
             ["MAIL_HOST"] = "127.0.0.1",
             ["MAIL_PORT"] = c.MailpitSmtpPort.ToString(),

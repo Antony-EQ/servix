@@ -295,22 +295,111 @@ public class SiteArchiveTests
     }
 
     [Fact]
-    public void Detecta_la_base_de_datos_del_proyecto()
+    public void Detecta_el_motor_y_la_base_de_datos_del_proyecto()
     {
         using var www = new TempWww();
-        var wp = www.Folder("blog");
-        File.WriteAllText(Path.Combine(wp, "wp-config.php"), "<?php\ndefine( 'DB_NAME', 'mi_blog' );\n");
-        var lara = www.Folder("tienda");
-        File.WriteAllText(Path.Combine(lara, ".env"), "APP_NAME=Tienda\nDB_CONNECTION=mysql\nDB_DATABASE=\"tienda_db\"\n");
-        var lite = www.Folder("lite");
-        File.WriteAllText(Path.Combine(lite, ".env"), "DB_CONNECTION=sqlite\nDB_DATABASE=database.sqlite\n");
-        var other = www.Folder("mi-app");
+        var c = www.Config; c.MySqlPort = 3306; c.MariaDbPort = 3307;
+        string Env(string name, string text) { var d = www.Folder(name); File.WriteAllText(Path.Combine(d, ".env"), text); return d; }
+        string Wp(string name, string text) { var d = www.Folder(name); File.WriteAllText(Path.Combine(d, "wp-config.php"), text); return d; }
+        (string, string)? Detect(string dir, string site, Func<string, string, bool>? exists = null) =>
+            SiteDb.Detect(dir, site, c, exists ?? ((_, _) => false)) is var (e, db, _) ? (e, db) : null;
 
-        Assert.Equal("mi_blog", SiteArchive.DetectDatabase(wp, "blog", _ => false));
-        Assert.Equal("tienda_db", SiteArchive.DetectDatabase(lara, "tienda", _ => false));
-        Assert.Null(SiteArchive.DetectDatabase(lite, "lite", _ => false));
-        Assert.Equal("mi_app", SiteArchive.DetectDatabase(other, "mi-app", n => n == "mi_app"));
-        Assert.Null(SiteArchive.DetectDatabase(other, "mi-app", _ => false));
+        Assert.Equal(("mysql", "mi_blog"), Detect(Wp("blog", "<?php\ndefine( 'DB_NAME', 'mi_blog' );\n"), "blog"));
+        Assert.Equal(("mariadb", "blog2"), Detect(Wp("blog2", "<?php\ndefine('DB_NAME','blog2');\ndefine('DB_HOST','127.0.0.1:3307');"), "blog2"));
+        Assert.Equal(("mysql", "tienda_db"), Detect(Env("tienda", "APP_NAME=Tienda\nDB_CONNECTION=mysql\nDB_DATABASE=\"tienda_db\"\n"), "tienda"));
+        Assert.Equal(("postgres", "pg_app"), Detect(Env("pg", "DB_CONNECTION=pgsql\nDB_PORT=5432\nDB_DATABASE=pg_app\n"), "pg"));
+        Assert.Equal(("mariadb", "m1"), Detect(Env("m1", "DB_CONNECTION=mariadb\nDB_DATABASE=m1\n"), "m1"));
+        Assert.Equal(("mariadb", "m2"), Detect(Env("m2", "DB_CONNECTION=mysql\nDB_PORT=3307\nDB_DATABASE=m2\n"), "m2"));
+        Assert.Null(Detect(Env("lite", "DB_CONNECTION=sqlite\nDB_DATABASE=database.sqlite\n"), "lite"));
+        // Sin configuración: una base con el nombre del sitio en algún motor.
+        var other = www.Folder("mi-app");
+        Assert.Equal(("postgres", "mi_app"), Detect(other, "mi-app", (e, n) => e == "postgres" && n == "mi_app"));
+        Assert.Null(Detect(other, "mi-app"));
+    }
+
+    [Fact]
+    public void Los_zip_de_la_v052_sin_motor_se_leen_como_MySQL()
+    {
+        var old = """{"Name":"blog","Host":"blog.test","Url":"http://blog.test","Database":"blog","Php":null,"ProxyPort":0,"ServixVersion":"0.5.2","Exported":"2026-12-25T19:45:00"}""";
+        var m = System.Text.Json.JsonSerializer.Deserialize<SiteManifest>(old)!;
+        Assert.Null(m.Engine);
+        using var www = new TempWww();
+        var dbs = new SiteDbServices(new MySqlService(www.Config), new MariaDbService(www.Config), new PostgresService(www.Config));
+        Assert.Equal("mysql", SiteArchive.EngineFor(m, dbs, www.Config)!.Id);
+        Assert.Equal("postgres", SiteArchive.EngineFor(m with { Engine = "postgres" }, dbs, www.Config)!.Id);
+        Assert.Null(SiteArchive.EngineFor(m with { Database = null }, dbs, www.Config));
+        Assert.Null(m.Settings); // tampoco trae ajustes: se importa como antes
+    }
+
+    [Fact]
+    public void La_configuracion_propia_se_adapta_al_sitio_nuevo()
+    {
+        var conf = "<VirtualHost *:80>\n    ServerName tienda.test\n    ServerAlias *.tienda.test www.tienda.test\n" +
+                   "    DocumentRoot \"D:/Viejo/www/tienda/public\"\n    <Directory \"D:/Viejo/www/tienda/public\">\n" +
+                   "    SSLCertificateFile \"D:/ServixViejo/etc/ssl/site.crt\"\n    # mitienda.test no se toca\n</VirtualHost>";
+        var result = SiteSettings.AdaptConf(conf, "tienda.test", "tienda2.test",
+            [("D:/Viejo/www/tienda/public", "C:/Servix/www/tienda2/public"), ("D:/Viejo/www/tienda", "C:/Servix/www/tienda2"), ("D:/ServixViejo", "C:/Servix")]);
+
+        Assert.Contains("ServerName tienda2.test", result);
+        Assert.Contains("ServerAlias *.tienda2.test www.tienda2.test", result);
+        Assert.Contains("DocumentRoot \"C:/Servix/www/tienda2/public\"", result);
+        Assert.Contains("SSLCertificateFile \"C:/Servix/etc/ssl/site.crt\"", result);
+        Assert.Contains("mitienda.test no se toca", result);
+        Assert.DoesNotContain("Viejo", result);
+    }
+
+    [Fact]
+    public void Si_la_carpeta_publica_es_la_del_sitio_se_cambia_una_sola_vez()
+    {
+        var conf = "DocumentRoot \"D:/www/pgapp\"\n<Directory \"D:/www/pgapp\">\nAlias /x \"D:/www/pgapp-otro\"";
+        var result = SiteSettings.AdaptConf(conf, "pgapp.test", "pgapp5.test",
+            [("D:/www/pgapp", "D:/www/pgapp5"), ("D:/www/pgapp", "D:/www/pgapp5"), ("D:/Servix", "D:/Servix")]);
+        Assert.Equal("DocumentRoot \"D:/www/pgapp5\"\n<Directory \"D:/www/pgapp5\">\nAlias /x \"D:/www/pgapp-otro\"", result);
+    }
+
+    [Fact]
+    public void Elige_puerto_para_el_movil_y_nombres_de_tareas_libres()
+    {
+        Assert.Equal(8805, SiteSettings.PickLanPort(8805, [8800], _ => false));          // el de la otra PC, libre
+        Assert.Equal(8801, SiteSettings.PickLanPort(8800, [8800], _ => false));          // ocupado por otro sitio
+        Assert.Equal(8802, SiteSettings.PickLanPort(8801, [8800], p => p == 8801));      // ocupado por otro programa
+        Assert.Null(SiteSettings.PickLanPort(null, Enumerable.Range(8800, 100).ToList(), _ => false));
+
+        Assert.Equal("laravel-tienda2", SiteSettings.FreeTaskName("laravel-tienda2", ["laravel-tienda"]));
+        Assert.Equal("copia-3", SiteSettings.FreeTaskName("copia", ["copia", "COPIA-2"]));
+    }
+
+    [Fact]
+    public void Los_ajustes_viajan_en_el_manifiesto()
+    {
+        var settings = new SiteSettings(8803, [new SiteTaskSetting("laravel-tienda", Scheduler.LaravelCommand, "", 1, true)],
+            true, false, "D:/www/tienda", "D:/www/tienda/public", "D:/Servix");
+        var m = new SiteManifest("tienda", "tienda.test", "http://tienda.test", "tienda", null, 0, "0.5.3", DateTime.Now, "mysql", settings);
+        var back = System.Text.Json.JsonSerializer.Deserialize<SiteManifest>(System.Text.Json.JsonSerializer.Serialize(m))!;
+
+        Assert.Equal(8803, back.Settings!.LanPort);
+        Assert.Equal(Scheduler.LaravelCommand, back.Settings.Tasks.Single().Command);
+        Assert.True(back.Settings.CustomApache);
+        Assert.False(back.Settings.IsEmpty);
+        Assert.True((settings with { LanPort = null, Tasks = [], CustomApache = false }).IsEmpty);
+    }
+
+    [Fact]
+    public void El_env_de_Laravel_apunta_al_motor_correcto()
+    {
+        using var www = new TempWww();
+        var c = www.Config;
+        var dbs = new SiteDbServices(new MySqlService(c), new MariaDbService(c), new PostgresService(c));
+        var pg = SiteDb.For("postgres", dbs, c);
+        var env = GitProjects.LaravelEnv("DB_CONNECTION=mysql\nDB_HOST=x\nDB_PORT=3306\nDB_DATABASE=a\nDB_USERNAME=u\nDB_PASSWORD=p",
+            c, "a_2", "http://a2.test", SiteArchive.LaravelConnection(pg, ""), pg.Port, pg.User, pg.Password);
+        Assert.Contains("DB_CONNECTION=pgsql", env);
+        Assert.Contains($"DB_PORT={c.PostgresPort}", env);
+        Assert.Contains("DB_USERNAME=postgres", env);
+        Assert.Contains("DB_DATABASE=a_2", env);
+        var maria = SiteDb.For("mariadb", dbs, c);
+        Assert.Equal("mariadb", SiteArchive.LaravelConnection(maria, "DB_CONNECTION=mariadb\n"));
+        Assert.Equal("mysql", SiteArchive.LaravelConnection(maria, "DB_CONNECTION=mysql\n")); // Laravel 10 no tiene "mariadb"
     }
 
     [Fact]

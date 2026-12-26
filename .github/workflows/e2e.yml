@@ -129,6 +129,50 @@ jobs:
           $original = (Invoke-WebRequest http://demo.test:8081/ -UseBasicParsing).Content
           if ($original -notmatch '^servix-ok') { throw 'Tras importar, el sitio original dejó de responder' }
 
+      - name: Exportar e importar con PostgreSQL y MariaDB
+        run: |
+          function Servix([string[]]$a) {
+            $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList $a -PassThru -NoNewWindow `
+                 -RedirectStandardOutput "$env:RUNNER_TEMP\cmd.txt" -RedirectStandardError "$env:RUNNER_TEMP\cmd-err.txt"
+            $null = $p.Handle
+            if (-not $p.WaitForExit(900000)) { throw "servix $a no terminó en 15 minutos" }
+            Get-Content "$env:RUNNER_TEMP\cmd.txt", "$env:RUNNER_TEMP\cmd-err.txt" | Where-Object { $_ -notmatch '^\d+%$' }
+            if ($p.ExitCode -ne 0) { throw "servix $a terminó con $($p.ExitCode)" }
+          }
+          Servix add, mariadb, postgresql
+          Servix start, mariadb
+          Servix start, postgres
+          $cfg = Get-Content C:\Servix\servix.json -Raw | ConvertFrom-Json
+          $psql = (Get-ChildItem C:\Servix\bin\postgresql -Directory | Select-Object -First 1).FullName + '\bin\psql.exe'
+          $mdir = (Get-ChildItem C:\Servix\bin\mariadb -Directory | Select-Object -First 1).FullName + '\bin'
+          $maria = if (Test-Path "$mdir\mariadb.exe") { "$mdir\mariadb.exe" } else { "$mdir\mysql.exe" }
+          & $psql -h 127.0.0.1 -p $cfg.PostgresPort -U postgres -d postgres -q -c 'CREATE DATABASE pgapp'
+          & $psql -h 127.0.0.1 -p $cfg.PostgresPort -U postgres -d pgapp -q -c "CREATE TABLE notas (id serial PRIMARY KEY, texto text); INSERT INTO notas (texto) VALUES ('hola postgres');"
+          & $maria -u root -h 127.0.0.1 -P $cfg.MariaDbPort -e "CREATE DATABASE mapp; CREATE TABLE mapp.notas (id INT PRIMARY KEY, texto TEXT); INSERT INTO mapp.notas VALUES (1, 'hola mariadb');"
+          # Dos proyectos tipo Laravel (con artisan y .env) y un ajuste del sitio: el programador de Laravel.
+          foreach ($s in 'pgapp', 'mapp') { New-Item -ItemType Directory "C:\Servix\www\$s" | Out-Null; Set-Content "C:\Servix\www\$s\artisan" '<?php' }
+          Set-Content C:\Servix\www\pgapp\.env "DB_CONNECTION=pgsql`nDB_HOST=127.0.0.1`nDB_PORT=$($cfg.PostgresPort)`nDB_DATABASE=pgapp`nDB_USERNAME=postgres`nDB_PASSWORD="
+          Set-Content C:\Servix\www\mapp\.env "DB_CONNECTION=mysql`nDB_HOST=127.0.0.1`nDB_PORT=$($cfg.MariaDbPort)`nDB_DATABASE=mapp`nDB_USERNAME=root`nDB_PASSWORD="
+          $cfg = Get-Content C:\Servix\servix.json -Raw | ConvertFrom-Json
+          $cfg | Add-Member -NotePropertyName Tasks -NotePropertyValue @(@{ Name = 'laravel-pgapp'; Command = 'php artisan schedule:run'; Folder = 'C:\Servix\www\pgapp'; Minutes = 1; Enabled = $true }) -Force
+          $cfg | ConvertTo-Json -Depth 10 | Set-Content C:\Servix\servix.json -Encoding utf8
+          foreach ($s in 'pgapp', 'mapp') {
+            Servix export, $s, "$env:RUNNER_TEMP\$s.zip"
+            Servix import, "$env:RUNNER_TEMP\$s.zip", "${s}2"
+          }
+          $pg = & $psql -h 127.0.0.1 -p $cfg.PostgresPort -U postgres -d pgapp_2 -At -c 'SELECT texto FROM notas'
+          $ma = & $maria -u root -h 127.0.0.1 -P $cfg.MariaDbPort -N -B -e 'SELECT texto FROM mapp_2.notas'
+          "PostgreSQL pgapp_2: $pg · MariaDB mapp_2: $ma"
+          if ($pg -ne 'hola postgres' -or $ma -ne 'hola mariadb') { throw 'Las copias no tienen sus datos' }
+          $envPg = Get-Content C:\Servix\www\pgapp2\.env -Raw
+          if ($envPg -notmatch 'DB_CONNECTION=pgsql' -or $envPg -notmatch 'DB_DATABASE=pgapp_2') { throw "El .env de pgapp2 no apunta a su base: $envPg" }
+          if ((Get-Content C:\Servix\www\mapp2\.env -Raw) -notmatch "DB_PORT=$($cfg.MariaDbPort)") { throw 'El .env de mapp2 no apunta a MariaDB' }
+          # La tarea llega a la copia, desactivada (no se pidió --tasks).
+          $task = (Get-Content C:\Servix\servix.json -Raw | ConvertFrom-Json).Tasks | Where-Object Name -eq 'laravel-pgapp2'
+          if (-not $task -or $task.Enabled -or $task.Folder -ne 'C:\Servix\www\pgapp2') { throw "La tarea del sitio no se importó bien: $($task | ConvertTo-Json -Compress)" }
+          Servix stop, mariadb
+          Servix stop, postgres
+
       - name: Validar la configuración (--check)
         run: |
           $p = Start-Process C:\Servix\app\Servix.exe -ArgumentList '--check' -Wait -PassThru

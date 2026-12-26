@@ -5,12 +5,15 @@ using System.Text.RegularExpressions;
 namespace Servix;
 
 /// <summary>Resumen guardado dentro del .zip exportado (servix-site.json).</summary>
+/// <param name="Engine">Motor de la base de datos (mysql, mariadb, postgres). Null en los .zip de la v0.5.2: MySQL.</param>
+/// <param name="Settings">Ajustes del sitio en Servix (móvil, tareas, configuración propia). Null si no tiene o es de la v0.5.2.</param>
 public sealed record SiteManifest(
-    string Name, string Host, string Url, string? Database, string? Php, int ProxyPort, string ServixVersion, DateTime Exported);
+    string Name, string Host, string Url, string? Database, string? Php, int ProxyPort, string ServixVersion, DateTime Exported,
+    string? Engine = null, SiteSettings? Settings = null);
 
 /// <summary>
 /// Exportar e importar un sitio completo en un .zip: sus archivos (sin node_modules ni vendor, que se reinstalan)
-/// y su base de datos de MySQL, para llevarlo a otra PC o pasárselo a un compañero.
+/// y su base de datos (MySQL, MariaDB o PostgreSQL), para llevarlo a otra PC o pasárselo a un compañero.
 /// </summary>
 public static class SiteArchive
 {
@@ -30,48 +33,45 @@ public static class SiteArchive
         return false;
     }
 
-    // ───────────── Base de datos del proyecto ─────────────
-
-    /// <summary>Base de datos que usa el proyecto: la de wp-config.php, la del .env o la que tiene el mismo nombre.</summary>
-    public static string? DetectDatabase(string folder, string siteName, Func<string, bool> exists)
-    {
-        var wp = Path.Combine(folder, "wp-config.php");
-        if (File.Exists(wp) && Regex.Match(File.ReadAllText(wp), @"define\(\s*['""]DB_NAME['""]\s*,\s*['""]([^'""]+)['""]") is { Success: true } m)
-            return m.Groups[1].Value;
-        var env = Path.Combine(folder, ".env");
-        if (File.Exists(env) && Regex.Match(File.ReadAllText(env), @"(?m)^\s*DB_DATABASE\s*=\s*""?([^""\r\n#]+?)""?\s*$") is { Success: true } e
-            && !Regex.IsMatch(File.ReadAllText(env), @"(?m)^\s*DB_CONNECTION\s*=\s*sqlite"))
-            return e.Groups[1].Value.Trim();
-        foreach (var candidate in new[] { siteName, siteName.Replace('-', '_') })
-            if (exists(candidate)) return candidate;
-        return null;
-    }
-
-    private static string Bin(MySqlService m, string exe) => Path.Combine(m.Dir!, "bin", exe);
-    private static string Auth(Config c, MySqlService m) => DbBackup.MySqlAuth(c.MySqlRootPassword, m.Port);
-
-    public static bool DatabaseExists(Config c, MySqlService m, string db)
-    {
-        if (m.Dir == null || !m.IsRunning) return false;
-        var (code, output, _) = DbBackup.Query(Bin(m, "mysql.exe"), $"{Auth(c, m)} -N -B -e \"SHOW DATABASES LIKE '{db.Replace("'", "")}'\"");
-        return code == 0 && output.Trim().Equals(db, StringComparison.OrdinalIgnoreCase);
-    }
-
     // ───────────── Exportar ─────────────
 
-    public static async Task ExportAsync(Config c, MySqlService m, Site site, string? php, string zipPath, Action<string> log)
+    /// <summary>Enciende el servicio si está instalado y apagado. Devuelve si quedó encendido.</summary>
+    private static async Task<bool> EnsureRunning(SiteDb e, string why, Action<string> log)
+    {
+        if (!e.Installed) return false;
+        if (!e.Service.IsRunning)
+        {
+            log(L.T($"Encendiendo {e.Title} para {why} la base de datos..."));
+            await e.Service.StartAsync(log);
+        }
+        return e.Service.IsRunning;
+    }
+
+    public static async Task ExportAsync(Config c, SiteDbServices dbs, Site site, string? php, string zipPath, Action<string> log)
     {
         var folder = site.Folder;
         string? db = null;
+        SiteDb? engine = null;
         if (folder.Length > 0)
         {
-            if (m.Dir != null && !m.IsRunning)
+            var found = SiteDb.Detect(folder, site.Name, c, (_, _) => false);
+            if (found == null)
             {
-                log(L.T("Encendiendo MySQL para exportar la base de datos..."));
-                await m.StartAsync(log);
+                // El proyecto no dice qué base usa: se busca una con su nombre (MySQL se enciende, como siempre).
+                await EnsureRunning(SiteDb.For(SiteDb.MySqlId, dbs, c), L.T("exportar"), log);
+                found = SiteDb.Detect(folder, site.Name, c, (e, n) => SiteDb.For(e, dbs, c).Exists(n));
             }
-            db = DetectDatabase(folder, site.Name, n => DatabaseExists(c, m, n));
-            if (db != null && !DatabaseExists(c, m, db)) db = null;
+            if (found is var (id, name, _))
+            {
+                engine = SiteDb.For(id, dbs, c);
+                if (!engine.Installed)
+                    log(L.T($"Exportar: el sitio usa {engine.Title}, que no está instalado; se exporta sin la base de datos."));
+                else if (!await EnsureRunning(engine, L.T("exportar"), log))
+                    log(L.T($"Exportar: {engine.Title} no arrancó; se exporta sin la base de datos."));
+                else if (!engine.Exists(name))
+                    log(L.T($"Exportar: no existe la base de datos '{name}' en {engine.Title}; se exporta sin ella."));
+                else db = name;
+            }
         }
 
         await Task.Run(() =>
@@ -97,22 +97,21 @@ public static class SiteArchive
                 }
                 if (db != null)
                 {
-                    log(L.T($"Exportar: copiando la base de datos '{db}'..."));
+                    log(L.T($"Exportar: copiando la base de datos '{db}' de {engine!.Title}..."));
                     var sql = Path.Combine(Paths.Tmp, "export-" + Guid.NewGuid().ToString("N")[..8] + ".sql");
                     Directory.CreateDirectory(Paths.Tmp);
                     try
                     {
-                        // Sin --databases: solo las tablas, para poder importarlas en una base con otro nombre.
-                        var (code, output) = Proc.Run(Bin(m, "mysqldump.exe"),
-                            $"{Auth(c, m)} --single-transaction --routines --events --triggers --default-character-set=utf8mb4 " +
-                            $"--result-file=\"{sql}\" \"{db}\"", 30 * 60 * 1000);
+                        var (code, output) = engine.Dump(db, sql);
                         if (code != 0) throw new InvalidOperationException(L.T($"No se pudo exportar la base de datos '{db}': {output.Trim()}"));
                         zip.CreateEntryFromFile(sql, DatabaseFile, CompressionLevel.Optimal);
                     }
                     finally { try { File.Delete(sql); } catch { } }
                 }
+                var settings = SiteSettings.Capture(c, site);
+                settings?.WriteFiles(zip, site.Host);
                 var manifest = new SiteManifest(site.Name, site.Host, $"{(c.SslEnabled ? "https" : "http")}://{site.Host}", db, php,
-                    site.ProxyPort, L.Version, DateTime.Now);
+                    site.ProxyPort, L.Version, DateTime.Now, db != null ? engine!.Id : null, settings);
                 using (var w = new StreamWriter(zip.CreateEntry(ManifestFile).Open()))
                     w.Write(JsonSerializer.Serialize(manifest, Json));
                 log(L.T($"Exportar: {files} archivos{(db != null ? L.T($" y la base de datos '{db}'") : "")}."));
@@ -143,9 +142,19 @@ public static class SiteArchive
 
     /// <param name="name">Nombre de la carpeta en www (puede ser distinto del original).</param>
     /// <returns>La carpeta del sitio importado.</returns>
-    public static async Task<string> ImportAsync(Config c, MySqlService m, string zipPath, string name, string devPath, Action<string> log)
+    /// <summary>Motor que necesita el sitio exportado (null si no lleva base de datos).</summary>
+    public static SiteDb? EngineFor(SiteManifest manifest, SiteDbServices dbs, Config c) =>
+        manifest.Database == null ? null : SiteDb.For(manifest.Engine, dbs, c);
+
+    /// <param name="enableTasks">Activar las tareas programadas del sitio (ejecutan comandos: hay que confirmarlo).</param>
+    public static async Task<string> ImportAsync(Config c, SiteDbServices dbs, string zipPath, string name, string devPath, Action<string> log,
+        bool enableTasks = false)
     {
         var manifest = ReadManifest(zipPath);
+        // Antes de tocar nada: si falta el motor, no se importa a medias.
+        var engine = EngineFor(manifest, dbs, c);
+        if (engine is { Installed: false })
+            throw new InvalidOperationException(L.T($"El sitio usa {engine.Title}, que no está instalado en esta PC. Instálalo con Quick add (o \"servix add {engine.QuickAddId}\") y vuelve a importarlo."));
         var dir = ProjectCreator.DirFor(c, name);
         var newUrl = $"{(c.SslEnabled ? "https" : "http")}://{c.SiteHost(name)}";
         bool hasFiles, hasDb;
@@ -185,25 +194,32 @@ public static class SiteArchive
         else if (manifest.Php != null)
             log(L.T($"Importar: el sitio usaba {manifest.Php}, que no está instalado aquí; usará la versión de PHP de Servix."));
 
-        string? db = null;
-        if (hasDb && manifest.Database != null)
+        // Ajustes del sitio en Servix (configuración propia, móvil, tareas).
+        if (manifest.Settings is { IsEmpty: false } settings
+            && VirtualHosts.Scan(c).FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is Site imported)
         {
-            if (!m.IsRunning)
-            {
-                log(L.T("Encendiendo MySQL para importar la base de datos..."));
-                await m.StartAsync(log);
-            }
-            if (!m.IsRunning) throw new InvalidOperationException(L.T("MySQL no arrancó: los archivos se importaron, pero la base de datos no."));
-            db = FreeDatabaseName(manifest.Database, n => DatabaseExists(c, m, n));
+            using var zip = ZipFile.OpenRead(zipPath);
+            settings.Apply(c, zip, manifest.Host, manifest.Name, imported, enableTasks, log);
+        }
+
+        string? db = null;
+        if (hasDb && manifest.Database != null && engine != null)
+        {
+            // El sitio lo necesita: el servicio queda activado (con su tarjeta en la ventana).
+            if (engine.Id == SiteDb.MariaDbId && !c.MariaDbEnabled) { c.MariaDbEnabled = true; c.Save(); }
+            if (engine.Id == SiteDb.PostgresId && !c.PostgresEnabled) { c.PostgresEnabled = true; c.Save(); }
+            if (!await EnsureRunning(engine, L.T("importar"), log))
+                throw new InvalidOperationException(L.T($"{engine.Title} no arrancó: los archivos se importaron, pero la base de datos no."));
+            db = FreeDatabaseName(manifest.Database, engine.Exists);
             if (db != manifest.Database) log(L.T($"Importar: ya existe una base de datos '{manifest.Database}'; se usará '{db}'."));
-            if (!m.CreateDatabase(db, log)) throw new InvalidOperationException(L.T($"No se pudo crear la base de datos '{db}'."));
+            if (!engine.Create(db, log)) throw new InvalidOperationException(L.T($"No se pudo crear la base de datos '{db}'."));
             log(L.T($"Importar: cargando la base de datos '{db}'..."));
             var sql = Path.Combine(Paths.Tmp, "import-" + Guid.NewGuid().ToString("N")[..8] + ".sql");
             Directory.CreateDirectory(Paths.Tmp);
             try
             {
                 using (var zip = ZipFile.OpenRead(zipPath)) zip.GetEntry(DatabaseFile)!.ExtractToFile(sql);
-                var (code, output) = await Task.Run(() => DbBackup.Import(Bin(m, "mysql.exe"), $"{Auth(c, m)} --default-character-set=utf8mb4 \"{db}\"", sql));
+                var (code, output) = await Task.Run(() => engine.Load(db, sql));
                 if (code != 0) throw new InvalidOperationException(L.T($"No se pudo cargar la base de datos: {output.Trim()}"));
             }
             finally { try { File.Delete(sql); } catch { } }
@@ -213,24 +229,36 @@ public static class SiteArchive
         {
             // Configuración del proyecto: base de datos y dirección de esta PC.
             var wpConfig = Path.Combine(dir, "wp-config.php");
-            if (File.Exists(wpConfig) && db != null)
+            if (File.Exists(wpConfig) && db != null && engine is { IsMySqlFamily: true })
             {
-                File.WriteAllText(wpConfig, WordPressConfig(File.ReadAllText(wpConfig), db, c.MySqlRootPassword, c.MySqlPort, newUrl));
+                File.WriteAllText(wpConfig, WordPressConfig(File.ReadAllText(wpConfig), db, engine.Password, engine.Port, newUrl));
                 if (!manifest.Url.Equals(newUrl, StringComparison.OrdinalIgnoreCase))
-                    UpdateWordPressUrls(c, m, db, TablePrefix(File.ReadAllText(wpConfig)), manifest.Url, newUrl, devPath, log);
-                log(L.T("Importar: wp-config.php apunta a tu MySQL."));
+                    UpdateWordPressUrls(c, engine, db, TablePrefix(File.ReadAllText(wpConfig)), manifest.Url, newUrl, devPath, log);
+                log(L.T($"Importar: wp-config.php apunta a tu {engine.Title}."));
             }
             var env = Path.Combine(dir, ".env");
-            if (File.Exists(env) && File.Exists(Path.Combine(dir, "artisan")) && db != null)
+            if (File.Exists(env) && File.Exists(Path.Combine(dir, "artisan")) && db != null && engine != null)
             {
-                File.WriteAllText(env, GitProjects.LaravelEnv(File.ReadAllText(env), c, db, newUrl));
-                log(L.T("Importar: .env apunta a tu MySQL y a Mailpit."));
+                var text = File.ReadAllText(env);
+                File.WriteAllText(env, GitProjects.LaravelEnv(text, c, db, newUrl, LaravelConnection(engine, text), engine.Port, engine.User, engine.Password));
+                log(L.T($"Importar: .env apunta a tu {engine.Title} y a Mailpit."));
             }
             await GitProjects.InstallDependencies(c, dir, devPath + ";" + Environment.GetEnvironmentVariable("PATH"), log);
         }
         log(L.T($"Sitio importado: {newUrl}"));
         return dir;
     }
+
+    /// <summary>
+    /// DB_CONNECTION para Laravel. Con MariaDB se respeta el del proyecto: "mariadb" solo existe desde Laravel 11
+    /// y "mysql" también funciona con MariaDB.
+    /// </summary>
+    internal static string LaravelConnection(SiteDb engine, string env) => engine.Id switch
+    {
+        SiteDb.PostgresId => "pgsql",
+        SiteDb.MariaDbId when Regex.IsMatch(env, @"(?m)^\s*DB_CONNECTION\s*=\s*mariadb\s*$") => "mariadb",
+        _ => "mysql",
+    };
 
     /// <summary>wp-config.php con la base de datos y el usuario root de Servix.</summary>
     internal static string WordPressConfig(string text, string db, string password, int port, string? url = null)
@@ -258,7 +286,7 @@ public static class SiteArchive
     /// script PHP que los deserializa, reemplaza y vuelve a serializar (como "wp search-replace").
     /// Si no hay PHP, se cambian al menos siteurl, home y el contenido de las entradas con SQL.
     /// </summary>
-    private static void UpdateWordPressUrls(Config c, MySqlService m, string db, string prefix, string oldUrl, string newUrl,
+    private static void UpdateWordPressUrls(Config c, SiteDb m, string db, string prefix, string oldUrl, string newUrl,
         string devPath, Action<string> log)
     {
         var oldHost = Regex.Replace(oldUrl, "^https?://", "").TrimEnd('/');
@@ -276,7 +304,7 @@ public static class SiteArchive
             {
                 var env = new Dictionary<string, string>
                 {
-                    ["SVX_PORT"] = m.Port.ToString(), ["SVX_PASS"] = c.MySqlRootPassword, ["SVX_DB"] = db,
+                    ["SVX_PORT"] = m.Port.ToString(), ["SVX_PASS"] = m.Password, ["SVX_DB"] = db,
                     ["SVX_FROM"] = oldHost, ["SVX_TO"] = newHost, ["SVX_SCHEME"] = scheme,
                 };
                 var (code, output) = Proc.Run(php, $"-d display_errors=stderr \"{script}\"", 10 * 60 * 1000, env);
@@ -298,7 +326,7 @@ public static class SiteArchive
         File.WriteAllText(file, sql);
         try
         {
-            var (code, output) = DbBackup.Import(Bin(m, "mysql.exe"), $"{Auth(c, m)} --default-character-set=utf8mb4 \"{db}\"", file);
+            var (code, output) = m.Load(db, file);
             log(code == 0 ? L.T($"Importar: WordPress ahora usa {newUrl} (antes {oldHost}).")
                           : L.T($"Importar: no se pudo cambiar la dirección de WordPress: {output.Trim()}"));
         }

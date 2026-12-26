@@ -74,6 +74,8 @@ public partial class MainForm
         AddShareItems(m, site, idle);
     }
 
+    private SiteDbServices Dbs => new(_mysql, _mariadb, _postgres);
+
     private void ExportSite(Site site)
     {
         using var dlg = new SaveFileDialog
@@ -90,7 +92,7 @@ public partial class MainForm
         {
             try
             {
-                await SiteArchive.ExportAsync(_cfg, _mysql, site, php, file, Log);
+                await SiteArchive.ExportAsync(_cfg, Dbs, site, php, file, Log);
                 BeginInvoke(() => Proc.Run("explorer.exe", $"/select,\"{file}\"", 5000));
             }
             catch (Exception ex) { Log(L.T("No se pudo exportar el sitio: ") + ex.Message); }
@@ -114,22 +116,60 @@ public partial class MainForm
         try { manifest = SiteArchive.ReadManifest(zip); }
         catch (Exception ex) { Log(ex.Message); return; }
 
+        // Si el sitio usa un motor que no está instalado (p. ej. PostgreSQL), se ofrece instalarlo antes.
+        var engine = SiteArchive.EngineFor(manifest, Dbs, _cfg);
+        var install = engine is { Installed: false } ? QuickAdd.Catalog.FirstOrDefault(p => p.Id == engine.QuickAddId) : null;
+        if (engine is { Installed: false })
+        {
+            if (install == null || MessageBox.Show(this,
+                    L.T($"{manifest.Host} usa una base de datos de {engine.Title}, que no está instalado en esta PC.\n\n¿Instalarlo ahora con Quick add y luego importar el sitio?"),
+                    L.T("Importar sitio"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                Log(L.T($"Importación cancelada: hace falta {engine.Title} (instálalo con Quick add)."));
+                return;
+            }
+        }
+
         bool Taken(string v) => Directory.Exists(ProjectCreator.DirFor(_cfg, v)) || _cfg.ProxySites.ContainsKey(v);
         var suggested = manifest.Name;
         for (int i = 2; Taken(suggested); i++) suggested = $"{manifest.Name}-{i}";
         var name = PromptForm.Ask(this, L.T("Importar sitio"),
-            L.T($"{manifest.Host}, exportado el {manifest.Exported:g}{(manifest.Database != null ? L.T($" (con la base de datos '{manifest.Database}')") : "")}.") + "\n\n" +
+            L.T($"{manifest.Host}, exportado el {manifest.Exported:g}{(manifest.Database != null ? L.T($" (con la base de datos '{manifest.Database}' de {engine?.Title})") : "")}.") + "\n\n" +
             L.T($"Nombre de la carpeta (el sitio será http://{_cfg.SiteHost(L.T("nombre"))}):"), suggested,
             v => PromptForm.ValidName(v) ?? (Taken(v) ? L.T("Ya hay un sitio con ese nombre.") : null));
         if (name == null) return;
+        // Las tareas programadas ejecutan comandos: se activan solo si se confirma.
+        bool enableTasks = false;
+        if (manifest.Settings?.Tasks is { Count: > 0 } tasks)
+        {
+            var list = string.Join("\n", tasks.Select(t => L.T($"•  {t.Command}  (cada {t.Minutes} min)")));
+            enableTasks = MessageBox.Show(this,
+                (tasks.Count == 1
+                    ? L.T($"El sitio trae una tarea programada que ejecuta este comando:\n\n{list}\n\n¿Activarla? Si eliges No, se importa desactivada.")
+                    : L.T($"El sitio trae {tasks.Count} tareas programadas que ejecutan estos comandos:\n\n{list}\n\n¿Activarlas? Si eliges No, se importan desactivadas."))
+                , L.T("Importar sitio"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+        }
         var url = $"{(_cfg.SslEnabled ? "https" : "http")}://{_cfg.SiteHost(name)}";
         var devPath = DevPath();
         Run(async () =>
         {
             try
             {
-                await SiteArchive.ImportAsync(_cfg, _mysql, zip, name, devPath, Log);
-                BeginInvoke(() => _ = FinishProject(url));
+                if (install != null && !await QuickAdd.InstallRecommended(install, _cfg, Log))
+                {
+                    Log(L.T($"No se pudo instalar {engine!.Title}: el sitio no se importó."));
+                    return;
+                }
+                var enabledBefore = string.Join(",", _services.Select(s => s.Enabled));
+                await SiteArchive.ImportAsync(_cfg, Dbs, zip, name, devPath, Log, enableTasks);
+                // La importación puede activar MariaDB o PostgreSQL: su tarjeta tiene que aparecer.
+                bool enabledChanged = enabledBefore != string.Join(",", _services.Select(s => s.Enabled));
+                BeginInvoke(() =>
+                {
+                    if (enabledChanged) RebuildCards();
+                    RefreshCardInfo();
+                    _ = FinishProject(url);
+                });
             }
             catch (Exception ex) { Log(L.T("No se pudo importar el sitio: ") + ex.Message); }
         });

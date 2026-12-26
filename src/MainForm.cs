@@ -35,7 +35,9 @@ public partial class MainForm : Form
         Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
         BorderStyle = BorderStyle.None, BackColor = Theme.LogBg, ForeColor = Theme.LogText, Font = Theme.Mono,
     };
-    private readonly Label _subtitle = new() { AutoSize = true, ForeColor = Theme.Muted, Font = Theme.Body };
+    // Ancho fijo con "...": una ruta de www larga empujaba el menú y el registro fuera de la ventana.
+    private readonly Label _subtitle = new() { AutoSize = false, AutoEllipsis = true, ForeColor = Theme.Muted, Font = Theme.Body };
+    private readonly ToolTip _subtitleTip = new();
     private readonly StatusPill _pill = new();
     private readonly ModernButton _btnAll = new(L.T("Iniciar todo"), Theme.GPlay, primary: true);
     private readonly List<Control> _actionControls = [];
@@ -166,6 +168,7 @@ public partial class MainForm : Form
         titleRow.Controls.Add(new VersionBadge("v" + L.Version) { Margin = new Padding(6, 9, 0, 0) });
         titles.Controls.Add(titleRow);
         _subtitle.Margin = new Padding(2, 0, 0, 0);
+        _subtitle.Height = TextRenderer.MeasureText("Ag", _subtitle.Font).Height + 2;
         titles.Controls.Add(_subtitle);
 
         var right = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0, 6, 0, 0) };
@@ -187,6 +190,11 @@ public partial class MainForm : Form
         header.Controls.Add(logo, 0, 0);
         header.Controls.Add(titles, 1, 0);
         header.Controls.Add(right, 2, 0);
+        // El subtítulo ocupa lo que dejan el logo y los botones de la derecha.
+        void FitSubtitle() =>
+            _subtitle.Width = Math.Max(120, header.ClientSize.Width - 60 - right.Width - right.Margin.Horizontal - 16);
+        header.SizeChanged += (_, _) => FitSubtitle();
+        right.SizeChanged += (_, _) => FitSubtitle();
         return header;
     }
 
@@ -801,13 +809,14 @@ public partial class MainForm : Form
 
         if (!_busy)
         {
-            if (running == _cards.Count) _pill.Set(L.T("Todo en ejecución"), Theme.Success);
+            if (_cards.Count > 0 && running == _cards.Count) _pill.Set(L.T("Todo en ejecución"), Theme.Success);
             else if (running > 0) _pill.Set(L.T($"{running} de {_cards.Count} activos"), Theme.Primary);
             else _pill.Set(L.T("Detenido"), Theme.Muted);
         }
 
         var php = _apache.PhpDir == null ? L.T("sin PHP") : L.T("PHP ") + Versions.Number(Path.GetFileName(_apache.PhpDir));
         _subtitle.Text = $"{php}   ·   {_cfg.WwwRoot}";
+        _subtitleTip.SetToolTip(_subtitle, _cfg.WwwRoot);
         Text = L.T("Servix");
         _tray.Text = $"Servix {L.Version}\n" + (running > 0 ? L.T($"{running} servicios activos") : L.T("Detenido"));
         WatchServices();
